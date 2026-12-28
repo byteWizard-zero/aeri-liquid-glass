@@ -175,6 +175,9 @@ fn controls(app: &mut App, ui: &mut Ui) {
         text(ui, crate::tr!("sing-off-idle"), 12.5, theme::text_dim());
         ui.horizontal(|ui| {
             if widgets::pill(ui, crate::tr!("sing-turn-on"), None, true).clicked() {
+                if app.sing_level >= 100 {
+                    app.sing_level = DEFAULT_LEVEL;
+                }
                 sing::set_level(app.sing_level as f32 / 100.0);
                 sing::set_on(true);
             }

@@ -76,7 +76,7 @@ impl Ctl {
     pub fn log_notes(&self) {
         let take = |a: &AtomicU32| Some(f32::from_bits(a.swap(f32::NAN.to_bits(), Ordering::Relaxed))).filter(|v| !v.is_nan());
         if let Some(off) = take(&self.lined_up) {
-            log::debug!("sing: the vocals line up (off by {off:.3}%)");
+            log::info!("sing: the vocals line up (off by {off:.3}%)");
         }
         if let Some(off) = take(&self.out_of_step) {
             log::warn!("sing: the vocals don't line up with the song (off by {off:.1}%), leaving it as it is");

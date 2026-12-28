@@ -1196,7 +1196,7 @@ mod frame {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Controls::MARGINS;
     use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
-    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA, DefSubclassProc, SHAppBarMessage, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
@@ -1475,12 +1475,18 @@ mod frame {
             }
             // Maximized, a GPU window can fill its whole monitor, and Windows then presents
             // it straight to the screen: no blending, so a window material turns black. A
-            // pixel short of that keeps it composited (Chromium does the same).
+            // pixel short of that keeps it composited (Chromium does the same). With an
+            // auto-hidden taskbar, reserve 2 px on its edge (and never extend past it) so
+            // hovering the screen edge still summons the taskbar.
             if IsZoomed(hwnd).as_bool() {
-                if crate::backdrop::active() != crate::backdrop::Backdrop::None {
+                if let Some(edge) = autohide_taskbar_edge() {
+                    if fills_monitor(&params.rgrc[0]) {
+                        apply_autohide_gap(&mut params.rgrc[0], edge);
+                    }
+                } else if crate::backdrop::active() != crate::backdrop::Backdrop::None {
                     params.rgrc[0].bottom -= 1;
                 } else if fills_monitor(&params.rgrc[0]) {
-                    // Exactly its monitor's size (maximized with the taskbar auto-hiding),
+                    // Exactly its monitor's size (maximized without an auto-hidden taskbar),
                     // it's taken for exclusive full screen by some drivers: AMD's OpenGL
                     // keeps some 80 MB more for it from then on. A pixel past the screen's
                     // edge it isn't, and, unlike a pixel short, nothing shows.
@@ -1538,6 +1544,35 @@ mod frame {
         }
     }
 
+    /// If Windows' taskbar is set to auto-hide, returns its docked edge (`ABE_*`).
+    fn autohide_taskbar_edge() -> Option<u32> {
+        // SAFETY: `APPBARDATA` is POD, sized via `cbSize`, and zero-initialized.
+        unsafe {
+            let mut state_data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+            let state = SHAppBarMessage(ABM_GETSTATE, &mut state_data);
+            if state & ABS_AUTOHIDE as usize == 0 {
+                return None;
+            }
+            let mut pos_data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+            if SHAppBarMessage(ABM_GETTASKBARPOS, &mut pos_data) != 0 {
+                Some(pos_data.uEdge)
+            } else {
+                Some(ABE_BOTTOM)
+            }
+        }
+    }
+
+    /// Leaves a 2 px gap on the auto-hidden taskbar's edge so Explorer keeps the hover strip.
+    fn apply_autohide_gap(r: &mut RECT, edge: u32) {
+        const GAP: i32 = 2;
+        match edge {
+            ABE_LEFT => r.left += GAP,
+            ABE_TOP => r.top += GAP,
+            ABE_RIGHT => r.right -= GAP,
+            _ => r.bottom -= GAP,
+        }
+    }
+
     /// Whether `r` covers all of the monitor it's on: the one it's going to, while the
     /// window moves to another.
     fn fills_monitor(r: &RECT) -> bool {
@@ -1586,6 +1621,26 @@ mod frame {
             let mut pos = WINDOWPOS { x: 0, y: -1440, cx: 2560, cy: 1392, flags: SWP_NOZORDER, ..Default::default() };
             fit(&mut pos, WORK);
             assert_eq!((pos.x, pos.y, pos.cx, pos.cy), (0, -1440, 2560, 1392));
+        }
+
+        #[test]
+        fn autohide_taskbar_gap_leaves_two_pixels_on_taskbar_edge() {
+            use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP};
+            use super::apply_autohide_gap;
+
+            let full = RECT { left: 0, top: 0, right: 1366, bottom: 768 };
+            let mut r = full;
+            apply_autohide_gap(&mut r, ABE_BOTTOM);
+            assert_eq!(r, RECT { left: 0, top: 0, right: 1366, bottom: 766 });
+            let mut r = full;
+            apply_autohide_gap(&mut r, ABE_TOP);
+            assert_eq!(r, RECT { left: 0, top: 2, right: 1366, bottom: 768 });
+            let mut r = full;
+            apply_autohide_gap(&mut r, ABE_LEFT);
+            assert_eq!(r, RECT { left: 2, top: 0, right: 1366, bottom: 768 });
+            let mut r = full;
+            apply_autohide_gap(&mut r, ABE_RIGHT);
+            assert_eq!(r, RECT { left: 0, top: 0, right: 1364, bottom: 768 });
         }
 
         #[test]

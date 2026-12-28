@@ -95,14 +95,14 @@ pub fn current_model() -> &'static Model {
 }
 
 /// Choose the model by its id (an unknown one is ignored). Songs playing move over to it, and
-/// the worker is started again with it for their next segment.
+/// any worker running or booting with the old model is stopped cleanly so the new one starts right away.
 pub fn set_model(id: &str) {
     let Some(i) = MODELS.iter().position(|m| m.id == id) else { return };
     if CTL.set_model(i as u8) {
         log::info!("sing: using the {id} model");
         install::refresh();
         install::installed();
-        stop_worker(false);
+        stop_worker(true);
     }
 }
 
@@ -287,7 +287,7 @@ fn stop_worker(kill: bool) {
         }
         Err(_) if kill => {
             if let Some(c) = e.child.lock().unwrap().as_ref() {
-                log::info!("sing: stopping the worker mid-segment (off)");
+                log::info!("sing: stopping the worker mid-segment ({})", if on() { "model changed" } else { "off" });
                 e.killed.store(true, Ordering::SeqCst);
                 let _ = c.lock().unwrap_or_else(|p| p.into_inner()).kill();
             }
@@ -330,6 +330,10 @@ fn separate(rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyho
             *FAILED.lock().unwrap() = Some(format!("{err:#}"));
         }
         return Err(err);
+    }
+    // Re-check after hashing: the user may have turned Sing off or switched models meanwhile.
+    if !wanted() || CTL.model() != model {
+        anyhow::bail!("sing: cancelled");
     }
     e.job_model.store(model, Ordering::Relaxed);
     e.busy_since.store((e.start.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
