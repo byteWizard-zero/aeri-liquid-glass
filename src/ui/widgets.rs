@@ -1932,10 +1932,205 @@ pub(super) fn menu_panel(ui: &Ui, rect: Rect, radius: f32, opacity: f32) {
     ui.painter().add(frame.paint(rect.shrink(frame.stroke.width)));
 }
 
+/// Snapshot of an open popup recorded after its invisible sizing pass so closing menus
+/// can smoothly shrink and fade out instead of vanishing in one frame.
+#[derive(Clone)]
+struct ActivePopup {
+    id: egui::Id,
+    rect: Rect,
+    radius: f32,
+    glass: Option<[f32; 3]>,
+    is_dark: bool,
+    scale: f32,
+    seen_pass: u64,
+    shapes: Vec<egui::epaint::ClippedShape>,
+}
+
+/// Snapshot of a popup that just closed and is animating out.
+#[derive(Clone)]
+struct ClosingPopup {
+    id: egui::Id,
+    rect: Rect,
+    radius: f32,
+    glass: Option<[f32; 3]>,
+    is_dark: bool,
+    start_scale: f32,
+    since: f64,
+    shapes: Vec<egui::epaint::ClippedShape>,
+}
+
+fn active_popups_id() -> egui::Id {
+    egui::Id::unique("liquid-active-popups")
+}
+
+fn closing_popups_id() -> egui::Id {
+    egui::Id::unique("liquid-closing-popups")
+}
+
+fn fade_shape(shape: &egui::epaint::Shape, alpha: f32) -> Option<egui::epaint::Shape> {
+    use egui::epaint::{ColorMode, Shape};
+    let mul = |c: Color32| c.gamma_multiply(alpha);
+    match shape {
+        Shape::Noop | Shape::Callback(_) => None,
+        Shape::Vec(v) => Some(Shape::Vec(v.iter().filter_map(|s| fade_shape(s, alpha)).collect())),
+        Shape::Circle(c) => {
+            let mut c = *c;
+            c.fill = mul(c.fill);
+            c.stroke.color = mul(c.stroke.color);
+            Some(Shape::Circle(c))
+        }
+        Shape::Ellipse(e) => {
+            let mut e = *e;
+            e.fill = mul(e.fill);
+            e.stroke.color = mul(e.stroke.color);
+            Some(Shape::Ellipse(e))
+        }
+        Shape::LineSegment { points, stroke } => {
+            let mut stroke = *stroke;
+            stroke.color = mul(stroke.color);
+            Some(Shape::LineSegment { points: *points, stroke })
+        }
+        Shape::Path(p) => {
+            let mut p = p.clone();
+            p.fill = mul(p.fill);
+            if let ColorMode::Solid(c) = p.stroke.color {
+                p.stroke.color = ColorMode::Solid(mul(c));
+            }
+            Some(Shape::Path(p))
+        }
+        Shape::Band(b) => {
+            let mut b = b.clone();
+            b.fill = mul(b.fill);
+            b.stroke.color = mul(b.stroke.color);
+            Some(Shape::Band(b))
+        }
+        Shape::Rect(r) => {
+            let mut r = r.clone();
+            r.fill = mul(r.fill);
+            r.stroke.color = mul(r.stroke.color);
+            Some(Shape::Rect(r))
+        }
+        Shape::Text(t) => {
+            let mut t = t.clone();
+            t.opacity_factor *= alpha;
+            Some(Shape::Text(t))
+        }
+        Shape::Mesh(m) => {
+            let mut m = (**m).clone();
+            for v in &mut m.vertices {
+                v.color = mul(v.color);
+            }
+            Some(Shape::Mesh(std::sync::Arc::new(m)))
+        }
+        Shape::QuadraticBezier(q) => {
+            let mut q = q.clone();
+            q.fill = mul(q.fill);
+            if let ColorMode::Solid(c) = q.stroke.color {
+                q.stroke.color = ColorMode::Solid(mul(c));
+            }
+            Some(Shape::QuadraticBezier(q))
+        }
+        Shape::CubicBezier(c) => {
+            let mut c = c.clone();
+            c.fill = mul(c.fill);
+            if let ColorMode::Solid(col) = c.stroke.color {
+                c.stroke.color = ColorMode::Solid(mul(col));
+            }
+            Some(Shape::CubicBezier(c))
+        }
+    }
+}
+
+/// Captures active popups' final shapes each frame and animates any popup that just closed
+/// with a smooth spring shrink and fade-out. Call once near the end of `App::ui`.
+pub fn render_closing_popups(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    let now = ctx.input(|i| i.time);
+    let anim_off = theme::anim_off();
+    let close_secs = theme::secs(0.16).max(0.01);
+
+    let mut active: Vec<ActivePopup> = ctx.data_mut(|d| d.remove_temp(active_popups_id())).unwrap_or_default();
+    let mut closing: Vec<ClosingPopup> = ctx.data_mut(|d| d.remove_temp(closing_popups_id())).unwrap_or_default();
+
+    let mut still_active = Vec::with_capacity(active.len());
+    for mut entry in active.drain(..) {
+        if entry.seen_pass == pass {
+            // Capture the final rendered shapes of this popup layer while it is open.
+            let layer = egui::LayerId::new(egui::Order::Foreground, entry.id);
+            let shapes = ctx.graphics(|g| g.get(layer).map(|pl| pl.all_entries().cloned().collect::<Vec<_>>()));
+            if let Some(shapes) = shapes {
+                entry.shapes = shapes;
+            }
+            still_active.push(entry);
+        } else {
+            // Reset the real popup layer transform so it doesn't stay scaled if reopened later.
+            ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, entry.id), egui::emath::TSTransform::IDENTITY);
+            if !anim_off && !entry.shapes.is_empty() {
+                closing.retain(|c| c.id != entry.id);
+                closing.push(ClosingPopup {
+                    id: entry.id,
+                    rect: entry.rect,
+                    radius: entry.radius,
+                    glass: entry.glass,
+                    is_dark: entry.is_dark,
+                    start_scale: entry.scale,
+                    since: now,
+                    shapes: entry.shapes,
+                });
+            }
+        }
+    }
+
+    let mut still_closing = Vec::with_capacity(closing.len());
+    for c in closing {
+        let ghost_layer = egui::LayerId::new(egui::Order::Foreground, c.id.with("closing-ghost"));
+        let t = ((now - c.since) / close_secs) as f32;
+        if anim_off || t >= 1.0 {
+            ctx.set_transform_layer(ghost_layer, egui::emath::TSTransform::IDENTITY);
+            continue;
+        }
+        let ease = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
+        let alpha = (1.0 - ease).clamp(0.0, 1.0);
+        if alpha <= 0.01 {
+            ctx.set_transform_layer(ghost_layer, egui::emath::TSTransform::IDENTITY);
+            continue;
+        }
+        let scale = egui::lerp(c.start_scale..=0.92, ease);
+        let center = c.rect.center().to_vec2();
+        ctx.set_transform_layer(
+            ghost_layer,
+            egui::emath::TSTransform::from_translation(center)
+                * egui::emath::TSTransform::from_scaling(scale)
+                * egui::emath::TSTransform::from_translation(-center),
+        );
+        let painter = ctx.layer_painter(ghost_layer);
+        if let Some(glass) = c.glass {
+            let menu_glass = if c.is_dark { glass } else { [glass[0].min(4.5), glass[1].min(1.35), glass[2]] };
+            let base_op = if c.is_dark { 1.0 } else { 0.72 };
+            crate::shader::frost(&painter, c.rect, crate::shader::Frost { look: menu_glass, radius: c.radius, opacity: base_op * alpha, fade: 0.0 });
+        }
+        for cs in &c.shapes {
+            if let Some(faded) = fade_shape(&cs.shape, alpha) {
+                painter.with_clip_rect(cs.clip_rect).add(faded);
+            }
+        }
+        ctx.request_repaint();
+        still_closing.push(c);
+    }
+
+    if !still_active.is_empty() {
+        ctx.data_mut(|d| d.insert_temp(active_popups_id(), still_active));
+    }
+    if !still_closing.is_empty() {
+        ctx.data_mut(|d| d.insert_temp(closing_popups_id(), still_closing));
+    }
+}
+
 /// Frosts behind an open popup and lets it pop in with Apple's popover spring.
 fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
     let opened = id.with("opened");
     let pop_spring_id = id.with("pop-spring");
+    let layer = egui::LayerId::new(egui::Order::Foreground, id);
     if !open {
         ctx.data_mut(|d| {
             d.remove::<f64>(opened);
@@ -1943,18 +2138,34 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
         });
         return;
     }
+    // egui::Popup runs an invisible sizing pass on the very first frame it opens (while
+    // `ctx.read_response(id)` is still `None`). Wait until that pass finishes before
+    // transforming or frosting the layer so a stale `area_rect` never flashes on one side.
+    if ctx.read_response(id).is_none() {
+        ctx.set_transform_layer(layer, egui::emath::TSTransform::IDENTITY);
+        ctx.data_mut(|d| {
+            d.remove::<f64>(opened);
+            d.remove::<theme::SpringState>(pop_spring_id);
+            if let Some(mut closing) = d.get_temp::<Vec<ClosingPopup>>(closing_popups_id()) {
+                closing.retain(|c| c.id != id);
+                d.insert_temp(closing_popups_id(), closing);
+            }
+        });
+        return;
+    }
     let look = &crate::preset::active().app;
     let now = ctx.input(|i| i.time);
+    let pass = ctx.cumulative_pass_nr();
     let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(opened, || now));
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("menu-opened"), since));
     // Off: the menu is open at full size from its first frame.
-    let since = if theme::anim_off() { f64::NEG_INFINITY } else { since };
-    if look.menu_look.item_slide > 0.0 && now - since < theme::secs(0.2) {
+    let anim_since = if theme::anim_off() { f64::NEG_INFINITY } else { since };
+    if look.menu_look.item_slide > 0.0 && now - anim_since < theme::secs(0.2) {
         ctx.request_repaint();
     }
     let scale = match look.menu_look.pop {
         Some([from, secs]) => {
-            let t = ((now - since) as f32 / theme::secs(f64::from(secs.max(0.01))) as f32).clamp(0.0, 1.0);
+            let t = ((now - anim_since) as f32 / theme::secs(f64::from(secs.max(0.01))) as f32).clamp(0.0, 1.0);
             if t < 1.0 {
                 ctx.request_repaint();
             }
@@ -1978,19 +2189,44 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
     let Some(rect) = ctx.memory(|m| m.area_rect(id)) else { return };
     // Set every frame, so the zoom's last frame leaves the menu at full size.
     let c = rect.center().to_vec2();
-    let layer = egui::LayerId::new(egui::Order::Foreground, id);
     ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(c) * egui::emath::TSTransform::from_scaling(scale) * egui::emath::TSTransform::from_translation(-c));
-    if let Some(glass) = theme::effective_glass(look.glass.menu, [6.0, 1.66, 1.05]) {
+    let is_dark = !theme::light();
+    let radius = ctx.global_style().visuals.menu_corner_radius.nw as f32;
+    let glass = theme::effective_glass(look.glass.menu, [6.0, 1.66, 1.05]);
+    if let Some(glass) = glass {
         // In the menu's own layer, before its frame, so it frosts all that's under the menu
         // and zooms with it. A layer of its own fell under Settings' sheet once the menu had
         // been closed, and the sheet's rows showed sharp through the menu (#727).
-        let is_dark = !theme::light();
-        let radius = ctx.global_style().visuals.menu_corner_radius.nw as f32;
+        let open_t = ((now - anim_since) / theme::secs(0.11).max(0.01)).clamp(0.0, 1.0) as f32;
+        let open_alpha = theme::ease_out(open_t);
+        if open_t < 1.0 {
+            ctx.request_repaint();
+        }
         let painter = ctx.layer_painter(layer);
         let menu_glass = if is_dark { glass } else { [glass[0].min(4.5), glass[1].min(1.35), glass[2]] };
-        crate::shader::frost(&painter, rect, crate::shader::Frost { look: menu_glass, radius, opacity: if is_dark { 1.0 } else { 0.72 }, fade: 0.0 });
-        theme::liquid_sheen_rect(&painter, rect, radius, is_dark, if is_dark { 0.30 } else { 0.18 });
+        let base_op = if is_dark { 1.0 } else { 0.72 };
+        crate::shader::frost(&painter, rect, crate::shader::Frost { look: menu_glass, radius, opacity: base_op * open_alpha, fade: 0.0 });
+        theme::liquid_sheen_rect(&painter, rect, radius, is_dark, (if is_dark { 0.30 } else { 0.18 }) * open_alpha);
     }
+    // Cancel any closing ghost for this popup (user quickly re-opened it) and record active state.
+    ctx.data_mut(|d| {
+        if let Some(mut closing) = d.get_temp::<Vec<ClosingPopup>>(closing_popups_id()) {
+            closing.retain(|g| g.id != id);
+            d.insert_temp(closing_popups_id(), closing);
+        }
+        let mut active = d.remove_temp::<Vec<ActivePopup>>(active_popups_id()).unwrap_or_default();
+        if let Some(existing) = active.iter_mut().find(|a| a.id == id) {
+            existing.rect = rect;
+            existing.radius = radius;
+            existing.glass = glass;
+            existing.is_dark = is_dark;
+            existing.scale = scale;
+            existing.seen_pass = pass;
+        } else {
+            active.push(ActivePopup { id, rect, radius, glass, is_dark, scale, seen_pass: pass, shapes: Vec::new() });
+        }
+        d.insert_temp(active_popups_id(), active);
+    });
 }
 
 /// Frost behind an open dialog, with Apple's popover spring, and the line along its bottom
@@ -1998,6 +2234,9 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
 /// before the area is shown.
 pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     let look = &crate::preset::active().app;
+    if ctx.read_response(id).is_none() {
+        return;
+    }
     let Some(rect) = ctx.memory(|m| m.area_rect(id)) else { return };
     let layer = egui::LayerId::new(egui::Order::Foreground, id);
     if crate::shader::glass_ready() && !theme::anim_off() {
@@ -5030,6 +5269,61 @@ mod menu_look_tests {
 
     /// A menu opened egui's way shows up as a flat box beside the theme's, as the sidebar's
     /// right-click menu did.
+    #[test]
+    fn closing_popup_animates_out_and_skips_sizing_pass_flash() {
+        use super::{active_popups_id, closing_popups_id, menu_popup_bool, render_closing_popups, ActivePopup, ClosingPopup};
+        let ctx = egui::Context::default();
+        let mut open = true;
+        let mut popup_id = egui::Id::NULL;
+
+        // Frame 1 (invisible sizing pass): must NOT record an ActivePopup or flash early.
+        let mut out = ctx.run_ui(egui::RawInput { time: Some(0.0), ..Default::default() }, |ui| {
+            let btn = ui.button("Open");
+            popup_id = egui::Popup::default_response_id(&btn);
+            menu_popup_bool(&btn, &mut open).show(|ui| {
+                let _ = ui.label("Option A");
+            });
+            render_closing_popups(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(ctx.data(|d| d.get_temp::<Vec<ActivePopup>>(active_popups_id())).is_none());
+
+        // Frame 2 (visible open frame): records ActivePopup with captured shapes.
+        let mut out = ctx.run_ui(egui::RawInput { time: Some(0.016), ..Default::default() }, |ui| {
+            let btn = ui.button("Open");
+            menu_popup_bool(&btn, &mut open).show(|ui| {
+                let _ = ui.label("Option A");
+            });
+            render_closing_popups(ui.ctx());
+        });
+        out.textures_delta.clear();
+        let active = ctx.data(|d| d.get_temp::<Vec<ActivePopup>>(active_popups_id())).unwrap_or_default();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, popup_id);
+        assert!(!active[0].shapes.is_empty());
+
+        // Frame 3 (closed): moves popup into ClosingPopups and animates out.
+        open = false;
+        let mut out = ctx.run_ui(egui::RawInput { time: Some(0.032), ..Default::default() }, |ui| {
+            let btn = ui.button("Open");
+            menu_popup_bool(&btn, &mut open).show(|ui| {
+                let _ = ui.label("Option A");
+            });
+            render_closing_popups(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(ctx.data(|d| d.get_temp::<Vec<ActivePopup>>(active_popups_id())).is_none());
+        let closing = ctx.data(|d| d.get_temp::<Vec<ClosingPopup>>(closing_popups_id())).unwrap_or_default();
+        assert_eq!(closing.len(), 1);
+
+        // Frame 4 (after close duration): closing ghost is cleaned up.
+        let mut out = ctx.run_ui(egui::RawInput { time: Some(0.5), ..Default::default() }, |ui| {
+            render_closing_popups(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(ctx.data(|d| d.get_temp::<Vec<ClosingPopup>>(closing_popups_id())).is_none());
+    }
+
     #[test]
     fn every_menu_goes_through_the_themed_helpers() {
         let (mut found, mut files) = (Vec::new(), 0);

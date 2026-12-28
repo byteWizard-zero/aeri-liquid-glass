@@ -3612,6 +3612,7 @@ impl eframe::App for App {
         notes::dialog(self, &ctx);
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
+        widgets::render_closing_popups(&ctx);
         shell::toast(self, &ctx);
 
         // Full screen may have come or gone this frame, and the buttons go with it.
