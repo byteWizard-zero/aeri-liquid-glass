@@ -161,8 +161,10 @@ pub fn installed() -> bool {
     if appimage_file().is_some() {
         return true;
     }
-    let marker = if cfg!(windows) { "unins000.exe" } else { "install.txt" };
-    exe.parent().is_some_and(|d| d.join(marker).exists())
+    if cfg!(windows) {
+        return exe.parent().is_some_and(|d| d.join("unins000.exe").exists() || d.join("uninstall.cmd").exists());
+    }
+    exe.parent().is_some_and(|d| d.join("install.txt").exists())
 }
 
 /// Whether this copy was installed from the .deb, which marks it with `deb.txt` beside
