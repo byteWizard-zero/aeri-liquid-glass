@@ -219,6 +219,8 @@ pub struct AudioStatus {
     cast_clock: AtomicBool,
     /// How the network speakers picked are doing, for "Play on" to show.
     remote: std::sync::Mutex<RemoteState>,
+    /// The active song's shared stream buffer (for offline Sing Studio instrumental export).
+    current_shared: std::sync::Mutex<Option<Arc<Shared>>>,
     /// Crossfade length in ms; 0 = off.
     crossfade_ms: AtomicU32,
     crossfade_style: AtomicU32,
@@ -267,6 +269,11 @@ impl AudioStatus {
 
     pub fn elsewhere(&self) -> Option<Elsewhere> {
         *self.elsewhere.lock().unwrap()
+    }
+
+    /// Returns the active song's shared stream buffer, if one is currently playing.
+    pub fn current_shared(&self) -> Option<Arc<Shared>> {
+        self.current_shared.lock().unwrap().clone()
     }
 
     /// The play asked for next (`Joining::generation`) goes on from another device.
@@ -2500,6 +2507,7 @@ fn run(
                 {
                     old.cancel();
                 }
+                *status.current_shared.lock().unwrap() = Some(s.clone());
                 current = generation;
                 // (A seek still on its way was for the song before.)
                 seek_done = seek_seq;
@@ -2569,6 +2577,7 @@ fn run(
                 {
                     old.cancel();
                 }
+                *status.current_shared.lock().unwrap() = Some(q.shared.clone());
                 current = q.generation;
                 seek_done = seek_seq;
                 fade_out = q.fade_out;

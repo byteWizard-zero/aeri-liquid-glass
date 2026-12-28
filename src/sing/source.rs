@@ -40,6 +40,8 @@ pub struct Ctl {
     on: AtomicBool,
     /// The vocal kept, 0-1, f32 bits.
     level: AtomicU32,
+    /// The instrumental gain, 0-2 (1.0 = natural), f32 bits.
+    inst_level: AtomicU32,
     track_ok: AtomicBool,
     engaged: AtomicBool,
     /// The playing song's vocals didn't line up with it: it's left as it is.
@@ -62,6 +64,7 @@ impl Ctl {
         Self {
             on: AtomicBool::new(false),
             level: AtomicU32::new(0x3e99_999a),
+            inst_level: AtomicU32::new(0x3f80_0000), // 1.0
             track_ok: AtomicBool::new(true),
             engaged: AtomicBool::new(false),
             mismatch: AtomicBool::new(false),
@@ -107,6 +110,16 @@ impl Ctl {
     pub fn set_level(&self, v: f32) {
         self.level.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
+    pub fn inst_level(&self) -> f32 {
+        f32::from_bits(self.inst_level.load(Ordering::Relaxed))
+    }
+    pub fn set_inst_level(&self, v: f32) {
+        self.inst_level.store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Whether the mixer changes the original song (vocals reduced or instrumental adjusted).
+    pub fn active_mix(&self) -> bool {
+        self.level() < 1.0 || (self.inst_level() - 1.0).abs() > 0.005
+    }
     pub fn model(&self) -> u8 {
         self.model.load(Ordering::Relaxed)
     }
@@ -135,9 +148,9 @@ impl Ctl {
     pub fn mismatch(&self) -> bool {
         self.mismatch.load(Ordering::Relaxed)
     }
-    /// On, below 100%, but the vocal isn't turned down yet (still being made).
+    /// On, with vocal reduction or instrumental gain active, but not engaged yet.
     pub fn preparing(&self) -> bool {
-        self.on() && self.level() < 1.0 && self.track_ok() && !self.engaged() && !self.mismatch()
+        self.on() && self.active_mix() && self.track_ok() && !self.engaged() && !self.mismatch()
     }
 }
 
@@ -317,9 +330,9 @@ impl<S: rodio::Source> Sing<S> {
         s
     }
 
-    /// The vocal is to be turned down: a jump waits for it.
+    /// The vocal is to be turned down or instrumental adjusted: a jump waits for separation.
     fn wanted(&self) -> bool {
-        self.fits && self.ctl.on() && (self.ready)() && self.ctl.level() < 1.0 && !self.misaligned && !self.done
+        self.fits && self.ctl.on() && (self.ready)() && self.ctl.active_mix() && !self.misaligned && !self.done
     }
 
     /// From a new spot: silent until its vocal is in (or `HOLD_SECS`), then fade in.
@@ -430,9 +443,9 @@ impl<S: rodio::Source> Sing<S> {
         // Turned off and on again, or another model chosen: this job's vocal glides out,
         // then a new one's comes in. (Its feeder may have stopped already, in a pause.)
         let stale = |s: &Self| (s.job.is_some() || s.done) && s.job_era != s.ctl.era();
-        // Left at 100%, its feeder waits: once what it had made is played, let the job go,
-        // so turning the vocal down starts from here, not from where that feeder stopped.
-        let full = self.ctl.level() >= 1.0;
+        // Left neutral (100% vocals, 100% instrumental), its feeder waits: once what it had
+        // made is played, let the job go so turning it active starts from here.
+        let full = !self.ctl.active_mix();
         let used_up = full && self.job.is_some() && self.cur.is_none() && self.ahead.is_none();
         // Its vocals don't line up with the song (it won't get better): once the vocal is all
         // back, the job stops, and the song plays as it is.
@@ -453,7 +466,7 @@ impl<S: rodio::Source> Sing<S> {
         if playing && let Some(j) = &self.job {
             j.started.store(true, Ordering::Relaxed);
         }
-        self.want = if on && !self.misaligned && !stale(self) { 1.0 - self.ctl.level() } else { 0.0 };
+        self.want = if on && !self.misaligned && !stale(self) && self.ctl.active_mix() { 1.0 } else { 0.0 };
         if playing {
             self.ctl.engaged.store(self.gain > 0.0 || (self.want > 0.0 && self.verified && self.cur.is_some()), Ordering::Relaxed);
             self.ctl.mismatch.store(on && self.gave_up, Ordering::Relaxed);
@@ -526,7 +539,14 @@ impl<S: rodio::Source> Iterator for Sing<S> {
                 let k = (self.pos - b.start) as usize * self.ch + self.sub;
                 self.err += (x - b.mix[k]).abs();
                 self.mag += x.abs();
-                if self.gain > 0.0 { x - self.gain * b.voc[k] } else { x }
+                if self.gain > 0.0 {
+                    let voc = b.voc[k];
+                    let inst = x - voc;
+                    let mixed = inst * self.ctl.inst_level() + voc * self.ctl.level();
+                    x + self.gain * (mixed - x)
+                } else {
+                    x
+                }
             }
             None => x,
         };
@@ -627,9 +647,9 @@ fn feed_song(job: &Job) -> anyhow::Result<()> {
     let gone = || job.cancel.load(Ordering::Relaxed) || !job.ctl.on() || job.ctl.era() != job.era;
     let mut first = true;
     let separate = |l: &[f32], r: &[f32]| {
-        // Left at 100%: no work, so the worker goes idle and is stopped. And a song not
-        // playing yet waits after its first segment.
-        let wait = |first: bool| !gone() && (job.ctl.level() >= 1.0 || (!first && !job.started.load(Ordering::Relaxed)));
+        // Left neutral (100% vocals, 100% instrumental): no work, so the worker goes idle and is stopped.
+        // And a song not playing yet waits after its first segment.
+        let wait = |first: bool| !gone() && (!job.ctl.active_mix() || (!first && !job.started.load(Ordering::Relaxed)));
         while wait(first) {
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -1189,5 +1209,24 @@ mod tests {
                 assert!((v - want).abs() < 1e-5, "ch {ch} frames {frames} at {i}: {v} vs {want}");
             }
         }
+    }
+
+    #[test]
+    fn dual_stem_mixer_adjusts_instrumental_and_vocals_independently() {
+        // Suppose the "vocal" is 0.4 * song, so instrumental is 0.6 * song.
+        // At voc=0.0, inst=1.5 -> expected output is 1.5 * 0.6 * song = 0.9 * song.
+        let song = signal(RATE as usize * 2, 2);
+        let c = ctl();
+        c.set_on(true);
+        c.set_level(0.0);
+        c.set_inst_level(1.5);
+        let (s, _) = sing(&song, 2, c, |v| v * 0.4, 0);
+        let out: Vec<f32> = s.collect();
+        let ramp = (RATE as f32 * RAMP_MS / 1000.0) as usize;
+        let from = (BLOCK + ramp + 2) * 2;
+        for (i, (o, x)) in out.iter().zip(&song).enumerate().skip(from).take(song.len() - from - BLOCK * 2) {
+            assert!((o - 0.9 * x).abs() < 1e-3, "sample {i}: {o} vs {}", 0.9 * x);
+        }
+        assert!(c.engaged());
     }
 }

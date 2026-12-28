@@ -1362,6 +1362,7 @@ impl App {
     pub(super) fn sync_tempo(&mut self) {
         // Sing stays on in a jam: it's only what this computer hears.
         crate::sing::set_level(self.sing_level as f32 / 100.0);
+        crate::sing::set_inst_level(self.sing_inst_level as f32 / 100.0);
         let in_use = self.tempo_in_use();
         let tempo = self.sound().tempo.heard(in_use);
         if in_use {

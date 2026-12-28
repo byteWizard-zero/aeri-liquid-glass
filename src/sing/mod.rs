@@ -8,7 +8,9 @@
 //! ahead of playback and has the worker separate it (`source::feed`).
 
 pub mod client;
+pub mod export;
 pub mod install;
+pub mod pitch;
 pub mod proto;
 pub mod source;
 pub mod worker;
@@ -129,6 +131,11 @@ pub fn on() -> bool {
 /// How much of the vocal is kept, 0-1.
 pub fn set_level(v: f32) {
     CTL.set_level(v);
+}
+
+/// Instrumental gain, 0-2 (1.0 = natural).
+pub fn set_inst_level(v: f32) {
+    CTL.set_inst_level(v);
 }
 
 /// Turn Sing on or off. Off stops the worker at once, giving back its memory.

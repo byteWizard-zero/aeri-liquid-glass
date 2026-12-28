@@ -1098,6 +1098,12 @@ pub struct App {
     song_sound: song_sound::SongSound,
     /// Sing's vocal level, in percent: how much of the singer is kept while Sing is on.
     sing_level: u8,
+    /// Sing's instrumental level, in percent (0-200, 100 = natural).
+    sing_inst_level: u16,
+    /// Whether the floating Karaoke Studio bar is shown over Now Playing.
+    karaoke_studio: bool,
+    /// Local microphone pitch detector and live stability scorer for Karaoke Studio.
+    sing_mic: crate::sing::pitch::Monitor,
     /// The next song starts because this one is ending: crossfade into it.
     handoff: bool,
     /// The sleep timer, when it's set (not saved).
@@ -1919,6 +1925,9 @@ impl App {
             bass: 0,
             pitch_follows: false,
             sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
+            sing_inst_level: get("sing_inst_level").and_then(|v| v.parse::<u16>().ok()).unwrap_or(100).min(200),
+            karaoke_studio: false,
+            sing_mic: crate::sing::pitch::Monitor::new(),
             segments: None,
             heatmaps: HashMap::new(),
             waveforms: HashMap::new(),
@@ -2121,6 +2130,7 @@ impl App {
         jam::dev_hooks(&mut app);
         // Sing as it was left; its worker only starts with the first song that needs it.
         crate::sing::set_level(app.sing_level as f32 / 100.0);
+        crate::sing::set_inst_level(app.sing_inst_level as f32 / 100.0);
         if let Some(m) = &sing_model {
             crate::sing::set_model(m);
         }
@@ -3612,6 +3622,7 @@ impl eframe::App for App {
         notes::dialog(self, &ctx);
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
+        sing::studio_overlay(self, &ctx);
         widgets::render_closing_popups(&ctx);
         shell::toast(self, &ctx);
 
@@ -3946,6 +3957,7 @@ impl App {
         storage.set_string("keep_pitch", b(usual.tempo.keep_pitch));
         storage.set_string("reverb_room", usual.tempo.room.key().to_owned());
         storage.set_string("sing_level", self.sing_level.to_string());
+        storage.set_string("sing_inst_level", self.sing_inst_level.to_string());
         storage.set_string("sing_on", b(crate::sing::on()));
         storage.set_string("sing_model", crate::sing::current_model().id.to_owned());
         storage.set_string("show_roman", b(self.show_roman));
