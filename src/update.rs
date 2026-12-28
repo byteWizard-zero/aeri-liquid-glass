@@ -60,9 +60,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/aeri/releases";
-const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/aeri/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/grapedjuice/aeri/releases";
+const ALL_RELEASES: &str = "https://api.github.com/repos/byteWizard-zero/aeri-liquid-glass/releases";
+const BY_TAG: &str = "https://api.github.com/repos/byteWizard-zero/aeri-liquid-glass/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/byteWizard-zero/aeri-liquid-glass/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
@@ -370,9 +370,16 @@ fn asset_name(app: &str, kind: Kind, version: &str, os: &str, arch: &str) -> Str
     if portable { format!("{app}-portable-{version}{suffix}.zip") } else { format!("{app}-setup-{version}{suffix}.{setup}") }
 }
 
-/// The asset of `release` a copy updates from, by the app's name or else its old one.
+/// The asset of `release` a copy updates from: prefers Aeri Liquid Glass's custom Setup.exe
+/// on Windows, then falls back to the standard naming table.
 fn find_asset<'a>(release: &'a serde_json::Value, kind: Kind, version: &str, os: &str, arch: &str) -> Option<&'a serde_json::Value> {
     let assets = release["assets"].as_array()?;
+    if os == "windows" && kind == Kind::Installed && arch == "x86_64" {
+        let custom = format!("Aeri-Liquid-Glass-v{version}-Setup.exe");
+        if let Some(hit) = assets.iter().find(|a| a["name"] == custom.as_str()) {
+            return Some(hit);
+        }
+    }
     ASSET_APPS.iter().find_map(|app| {
         let want = asset_name(app, kind, version, os, arch);
         assets.iter().find(|a| a["name"] == want.as_str())
@@ -493,12 +500,20 @@ pub fn apply_main() -> bool {
             a.push(value);
             a
         };
-        let status = Command::new(installer)
-            .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
-            .arg(scope)
-            .arg(arg("/DIR=", dir.as_os_str()))
-            .arg(arg("/LOG=", updates.join("install.log").as_os_str()))
-            .status();
+        let is_custom = installer.file_name().is_some_and(|n| n.to_string_lossy().contains("Liquid-Glass"));
+        let status = if is_custom {
+            Command::new(installer)
+                .arg("--silent")
+                .arg(arg("--dir=", dir.as_os_str()))
+                .status()
+        } else {
+            Command::new(installer)
+                .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+                .arg(scope)
+                .arg(arg("/DIR=", dir.as_os_str()))
+                .arg(arg("/LOG=", updates.join("install.log").as_os_str()))
+                .status()
+        };
         // The next launch logs it (this process has no log of its own).
         let failed = match status {
             Ok(s) if s.success() => None,
@@ -510,7 +525,8 @@ pub fn apply_main() -> bool {
         }
         // Even after a failure: the installer rolls back, so the old version is still there.
         // After this helper exits, so the next launch can delete it.
-        let exe = Path::new(dir).join("ytm-rs.exe");
+        let custom_exe = Path::new(dir).join("Aeri-Liquid-Glass.exe");
+        let exe = if custom_exe.exists() { custom_exe } else { Path::new(dir).join("ytm-rs.exe") };
         if relaunch == "1" && exe.exists() {
             start_after_exit(&exe);
         }

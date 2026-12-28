@@ -22,17 +22,45 @@ const CARD_WIDE: f32 = 320.0;
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
-    let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
-    let rise = app.look().app.page_rise_px * (1.0 - t);
+    let page = app.page.clone();
+    // Fluid Apple iOS screen-switch spring with velocity-coupled subtle motion blur veil.
+    let last_id = egui::Id::unique("page-trans-key");
+    let key = format!("{page:?}");
+    let changed = ui.ctx().data(|d| d.get_temp::<String>(last_id)).as_deref() != Some(key.as_str());
+    if changed {
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(last_id, key);
+            d.insert_temp(egui::Id::unique("page-trans-spring"), theme::SpringState::new(0.0, theme::SpringConfig::fluid()));
+        });
+    }
+    let dt = ui.ctx().input(|i| i.unstable_dt).clamp(0.001, 0.05) * theme::anim_speed();
+    let (t, vel, settled) = if theme::anim_off() {
+        (1.0, 0.0, true)
+    } else {
+        ui.ctx().data_mut(|d| {
+            let st = d.get_temp_mut_or_insert_with(egui::Id::unique("page-trans-spring"), || theme::SpringState::new(1.0, theme::SpringConfig::fluid()));
+            st.config = theme::SpringConfig::fluid();
+            let v = st.step(1.0, dt);
+            (v, st.velocity(), st.settled(1.0))
+        })
+    };
+    if !settled {
+        ui.ctx().request_repaint();
+    }
+    let tc = t.clamp(0.0, 1.0);
+    let motion = (vel.abs() * 0.14).clamp(0.0, 1.0);
+    let rise = app.look().app.page_rise_px.max(14.0) * (1.0 - t);
     if rise > 0.0 {
         ui.add_space(rise);
     }
-    if t < 1.0 {
-        // The fade-in finishes even when nothing else is drawing frames.
-        ui.ctx().request_repaint();
+    ui.set_opacity(0.22 + 0.78 * tc);
+    if motion > 0.04 && crate::shader::glass_ready() {
+        crate::shader::frost(
+            ui.painter(),
+            ui.max_rect(),
+            crate::shader::Frost { look: [motion * 4.2, 1.15, 1.02], radius: 0.0, opacity: (motion * 0.42).min(0.42), fade: 0.0 },
+        );
     }
-    ui.set_opacity(0.15 + 0.85 * t);
-    let page = app.page.clone();
     let insets = app.page_insets;
     if page == Page::Home && app.look().app.scrollbar_home_hidden {
         let bar = &mut ui.spacing_mut().scroll;
@@ -2781,9 +2809,11 @@ const SETTINGS_SEARCH_H: f32 = 34.0;
 /// Settings, as a sheet over the app: its categories down the side and the one picked
 /// beside them. `region`: the window above the player bar, which stays usable under it.
 pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
-    // Faded linearly: eased, it would hang on screen most of the way out.
-    let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
-    if e <= 0.001 {
+    // Fluid Apple popover spring with subtle velocity-coupled motion blur sheen.
+    let (e_raw, e_vel) = theme::spring_bool_vel(ctx, "settings-sheet", app.settings_open, theme::SpringConfig::popover());
+    let e = e_raw.clamp(0.0, 1.0);
+    let motion = (e_vel.abs() * 0.18).clamp(0.0, 1.0);
+    if e <= 0.005 {
         // Opened again, a narrow window starts at the list of categories.
         app.settings_page = false;
         return;
@@ -2794,7 +2824,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     // Clear of the window's own buttons, with generous breathing room on all 4 sides so
     // the vivid aurora and colorful album art peek out clearly around the floating glass sheet.
     let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 64.0 } else { 58.0 };
-    let sheet = if narrow {
+    let base_sheet = if narrow {
         Rect::from_min_max(
             pos2(region.left() + 20.0, region.top() + top),
             pos2(region.right() - 20.0, region.bottom() - 20.0),
@@ -2806,14 +2836,22 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         );
         Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
     };
-    let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
+    let s_scale = 0.96 + 0.04 * e_raw.clamp(0.0, 1.06);
+    let sheet = Rect::from_center_size(
+        base_sheet.center() + vec2(0.0, (1.0 - e_raw) * 18.0),
+        base_sheet.size() * s_scale,
+    );
     // Over the queue, when it floats over the page too.
     let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"));
     ctx.move_to_top(layer);
-    // Soft backdrop dim so the vibrant aurora & colorful cards behind Settings pop brightly.
+    // Soft backdrop dim (+ subtle velocity motion blur veil while popping open/closed).
     let glass = crate::shader::glass_ready();
     let is_dark = !theme::light();
-    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade((if glass { 0.14 } else { 0.40 }) * e));
+    let scrim_p = ctx.layer_painter(layer);
+    if glass && motion > 0.04 {
+        crate::shader::frost(&scrim_p, ctx.content_rect(), crate::shader::Frost { look: [motion * 4.5, 1.18, 1.02], radius: 0.0, opacity: (motion * 0.55).min(0.55), fade: 0.0 });
+    }
+    scrim_p.rect_filled(ctx.content_rect(), 0.0, theme::shade((if glass { 0.16 } else { 0.40 }) * e));
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.

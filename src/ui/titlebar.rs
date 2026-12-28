@@ -20,22 +20,22 @@ pub const HEIGHT: f32 = 56.0;
 const NOTCH_H: f32 = 32.0;
 /// A button in the notch, and how far its highlight stays from the window's top: clear
 /// of the notch's bottom edge too.
-pub const NOTCH_BUTTON: egui::Vec2 = vec2(30.0, 24.0);
-const NOTCH_TOP: f32 = 3.0;
-const NOTCH_GAP: f32 = 2.0;
-/// From the window's edge to the outermost button, and from the notch's curved side to
-/// its innermost one, which clears the curve.
-const NOTCH_PAD_EDGE: f32 = 3.0;
-const NOTCH_PAD_IN: f32 = 8.0;
+pub const NOTCH_BUTTON: egui::Vec2 = vec2(30.0, 26.0);
+const NOTCH_TOP: f32 = 10.0;
+const NOTCH_GAP: f32 = 3.0;
+/// From the window's edge to the outermost button, and from the floating glass capsule's
+/// curved side to its innermost button.
+const NOTCH_PAD_EDGE: f32 = 12.0;
+const NOTCH_PAD_IN: f32 = 10.0;
 /// The curve where the notch meets the window's top edge, and its rounded bottom corner.
 const NOTCH_FLARE: f32 = 8.0;
 /// The notch's rounded bottom corner, as round as the theme's corners.
 fn notch_curve() -> u8 {
-    theme::corner(14.0) as u8
+    18
 }
-/// A button's corners in a notch, as round as the theme's corners.
+/// A button's corners in a notch, full smooth capsule.
 pub fn button_radius() -> f32 {
-    theme::corner(7.0)
+    13.0
 }
 /// Between the window buttons and what a page puts in the notch: a thin line.
 const NOTCH_SEP: f32 = 7.0;
@@ -325,80 +325,63 @@ pub fn notch_button(ui: &mut Ui, glyph: char, size: f32, name: &str, on: bool) -
     resp
 }
 
-/// A chip that fits a notch: white while `selected`.
+/// A floating Liquid Glass chip that fits the top capsule: jelly spring hover & crystal highlight.
 pub fn notch_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(12.5), Color32::PLACEHOLDER);
-    let (r, resp) = ui.allocate_exact_size(vec2(text.size().x + 22.0, NOTCH_BUTTON.y), Sense::click());
+    let base_size = vec2(text.size().x + 22.0, NOTCH_BUTTON.y);
+    let (r, resp) = ui.allocate_exact_size(base_size, Sense::click());
     let resp = super::widgets::named(resp, label).on_hover_cursor(CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
-    ui.painter().rect_filled(r, button_radius(), theme::lerp_color(theme::glass(0.12 + 0.06 * h), theme::text(), s));
-    super::widgets::focus_ring(ui, &resp, r, button_radius());
-    let fg = theme::lerp_color(theme::text(), Color32::from_gray(15), s);
-    ui.painter().galley(r.center() - text.size() / 2.0, text, fg);
+    let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let s = theme::spring_bool(ui.ctx(), resp.id.with("s"), selected, theme::SpringConfig::fluid()).clamp(0.0, 1.0);
+    let (sx, sy) = theme::spring_jelly(ui.ctx(), resp.id.with("j"), resp.hovered(), resp.is_pointer_button_down_on());
+    let pill = Rect::from_center_size(r.center(), base_size * vec2(sx, sy));
+    let rad = pill.height() * 0.5;
+    if s > 0.02 || h > 0.02 {
+        let fill = theme::lerp_color(theme::glass(0.06 + 0.10 * h), theme::text(), s * 0.92);
+        ui.painter().rect_filled(pill, rad, fill);
+        if s < 0.8 {
+            ui.painter().rect_stroke(pill, rad, Stroke::new(0.7, Color32::from_white_alpha(((0.12 + 0.14 * h) * (1.0 - s) * 255.0) as u8)), egui::StrokeKind::Inside);
+        }
+    }
+    super::widgets::focus_ring(ui, &resp, pill, rad);
+    let fg = theme::lerp_color(theme::lerp_color(theme::text_dim(), theme::text(), h), Color32::from_gray(15), s);
+    ui.painter().galley(pill.center() - text.size() / 2.0, text, fg);
     resp
 }
 
-/// The notches: darker than what's behind them, in its colour; lighter on light pages.
+/// The floating glass window capsules: ultra-clear optical refraction over live content.
 fn notch_fill() -> Color32 {
-    if theme::light() { theme::with_alpha(Color32::WHITE, 0.56) } else { theme::with_alpha(Color32::BLACK, 0.40) }
+    if theme::light() { theme::with_alpha(Color32::WHITE, 0.24) } else { theme::with_alpha(Color32::from_rgb(20, 22, 30), 0.16) }
 }
 
-/// A notch: `body` and the curve where it meets the window's top edge, beside it.
+/// Paint a detached floating Liquid Glass capsule for top window controls (`⌄` and `••• | − □ ×`).
+/// Uses real subtle Snell refraction (`[2.8, 1.80, 1.06]`) and ONE seamless hairline rim instead
+/// of heavy black corner slabs or stacked `hline`/`vline` strokes.
 fn paint_notch(painter: &egui::Painter, body: Rect, side: Side, fill: Color32) {
-    let curve = notch_curve();
-    let corner = match side {
-        Side::End => egui::CornerRadius { sw: curve, ..Default::default() },
-        Side::Start => egui::CornerRadius { se: curve, ..Default::default() },
+    let screen = painter.ctx().content_rect();
+    let (left, right) = match side {
+        Side::Start => ((body.left() + 6.0).max(screen.left() + 8.0), body.right()),
+        Side::End => (body.left(), (body.right() - 6.0).min(screen.right() - 8.0)),
     };
-    painter.rect_filled(body, corner, fill);
-    // The curve: the corner between the notch's side and the window's top, less a
-    // quarter circle, its arc softened over a pixel.
-    let px = 1.0 / painter.ctx().pixels_per_point();
-    let (k, c, from, to) = match side {
-        Side::End => (body.left_top(), pos2(body.left() - NOTCH_FLARE, body.top() + NOTCH_FLARE), -std::f32::consts::FRAC_PI_2, 0.0),
-        Side::Start => (body.right_top(), pos2(body.right() + NOTCH_FLARE, body.top() + NOTCH_FLARE), -std::f32::consts::FRAC_PI_2, -std::f32::consts::PI),
-    };
-    let clear = theme::with_alpha(fill, 0.0);
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(k, fill);
-    const N: u32 = 12;
-    for i in 0..=N {
-        let a = from + (to - from) * i as f32 / N as f32;
-        let dir = vec2(a.cos(), a.sin());
-        mesh.colored_vertex(c + dir * (NOTCH_FLARE + px / 2.0), fill);
-        mesh.colored_vertex(c + dir * (NOTCH_FLARE - px / 2.0), clear);
-    }
-    for i in 0..N {
-        let (s0, t0, s1, t1) = (1 + 2 * i, 2 + 2 * i, 3 + 2 * i, 4 + 2 * i);
-        mesh.add_triangle(0, s0, s1);
-        mesh.add_triangle(s0, t0, s1);
-        mesh.add_triangle(t0, t1, s1);
-    }
-    painter.add(mesh);
-    // Apple-style crisp top-biased Fresnel specular edge sheen along the notch rim.
-    let (edge_top, edge_bot) = if theme::light() {
-        (theme::with_alpha(Color32::BLACK, 0.10), theme::with_alpha(Color32::BLACK, 0.07))
+    let float_rect = Rect::from_min_max(
+        pos2(left, body.top() + NOTCH_TOP - 4.0),
+        pos2(right.max(left + 8.0), body.top() + NOTCH_TOP + NOTCH_BUTTON.y + 4.0),
+    );
+    let rad = float_rect.height() * 0.5;
+    let is_dark = !theme::light();
+    if crate::shader::glass_ready() {
+        crate::shader::frost(
+            painter,
+            float_rect,
+            crate::shader::Frost { look: [2.8, 1.80, 1.06], radius: rad, opacity: 1.0, fade: 0.0 },
+        );
+        theme::paint_glass_capsule(painter, float_rect, rad, if is_dark { 0.08 } else { 0.12 }, 0.12, 0.0, is_dark);
     } else {
-        (theme::with_alpha(Color32::WHITE, 0.22), theme::with_alpha(Color32::WHITE, 0.10))
-    };
-    let cr = curve as f32;
-    let bot_y = body.bottom() - px * 0.5;
-    let (bx0, bx1, side_x) = match side {
-        Side::End => (body.left() + cr, body.right(), body.left() + px * 0.5),
-        Side::Start => (body.left(), body.right() - cr, body.right() - px * 0.5),
-    };
-    if bx1 > bx0 {
-        painter.hline(egui::Rangef::new(bx0, bx1), bot_y, Stroke::new(px, edge_bot));
+        painter.rect_filled(float_rect, rad, fill);
+        painter.rect_stroke(float_rect, rad, Stroke::new(0.8, theme::glass(0.18)), egui::StrokeKind::Inside);
     }
-    // Top-biased vertical side sheen tapering from stronger near the top edge to softer at the corner.
-    let y0 = body.top() + NOTCH_FLARE * 0.5;
-    let y1 = body.bottom() - cr;
-    if y1 > y0 {
-        let mid_y = (y0 + y1) * 0.5;
-        painter.vline(side_x, egui::Rangef::new(y0, mid_y), Stroke::new(px, edge_top));
-        painter.vline(side_x, egui::Rangef::new(mid_y, y1), Stroke::new(px, edge_bot));
-    }
+    let _ = NOTCH_FLARE;
+    let _ = notch_curve;
 }
 
 /// The top margin above a row `row` tall at the top of the window: `normal`, or with the

@@ -3141,8 +3141,10 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
         let look = self.look();
-        // A spring's overshoot isn't for this: it would say "covered" before it is.
-        let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0);
+        // Apple iOS Fluid Interfaces sheet spring with velocity stored for motion-blur veil.
+        let (np_raw, np_vel) = theme::spring_bool_vel(&ctx, "np-open", self.np_open && self.current().is_some(), theme::SpringConfig::sheet());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-open-vel"), np_vel));
+        let np = np_raw.clamp(0.0, 1.0);
         // The pages keep their mode while now playing slides over them. Now playing is dark;
         // once it's most of the way up, so are the player bar and what opens over it.
         theme::set_file_theme(&ctx, self.file_theme());

@@ -1044,6 +1044,11 @@ impl SpringConfig {
         Self { response_sec: 0.3223206, damping_ratio: 0.718_184_8 }
     }
 
+    /// Velvety Apple iOS Fluid Interfaces sheet/screen transition (weighted, crisp settle).
+    pub const fn sheet() -> Self {
+        Self { response_sec: 0.42, damping_ratio: 0.84 }
+    }
+
     /// Tactile gel rebound (press/release, playful chips, glass droplets).
     pub const fn bouncy() -> Self {
         Self { response_sec: 0.28, damping_ratio: 0.62 }
@@ -1129,25 +1134,32 @@ pub fn squash_stretch(velocity: f32) -> (f32, f32) {
     (stretch, squash)
 }
 
-/// Drive a boolean toggle through a persistent [`SpringState`] stored in egui temp data.
+/// Drive a boolean toggle through a persistent [`SpringState`] stored in egui temp data,
+/// returning `(value, velocity)` so callers can couple stretch or motion-blur effects to speed.
 /// Sleeps cleanly once [`SpringState::settled`] and honours [`anim_off`].
-pub fn spring_bool(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, config: SpringConfig) -> f32 {
+pub fn spring_bool_vel(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, config: SpringConfig) -> (f32, f32) {
     let target = if on { 1.0 } else { 0.0 };
     if anim_off() {
-        return target;
+        return (target, 0.0);
     }
     let key = egui::Id::unique(id);
     let dt = ctx.input(|i| i.unstable_dt).clamp(0.0, 0.05) * anim_speed();
-    let (val, settled) = ctx.data_mut(|d| {
+    let (val, vel, settled) = ctx.data_mut(|d| {
         let state = d.get_temp_mut_or_insert_with(key, || SpringState::new(target, config));
         state.config = config;
         let v = state.step(target, dt);
-        (v, state.settled(target))
+        (v, state.velocity(), state.settled(target))
     });
     if !settled {
         ctx.request_repaint();
     }
-    val
+    (val, vel)
+}
+
+/// Drive a boolean toggle through a persistent [`SpringState`] stored in egui temp data.
+/// Sleeps cleanly once [`SpringState::settled`] and honours [`anim_off`].
+pub fn spring_bool(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, config: SpringConfig) -> f32 {
+    spring_bool_vel(ctx, id, on, config).0
 }
 
 /// Drive a sliding vertical pill's `(y, height)` through two persistent [`SpringState`]s

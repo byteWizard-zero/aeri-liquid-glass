@@ -39,9 +39,11 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         return;
     }
     let screen = ctx.content_rect();
-    // One sheet the size of the window, coming up from its bottom edge. The player bar
-    // stays over it (on its own layer, above this one), so it slides up behind the bar,
-    // and around a floating bar it shows the whole way.
+    let np_vel = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("np-open-vel"))).unwrap_or(0.0);
+    let tc = t.clamp(0.0, 1.0);
+    let motion = (np_vel.abs() * 0.24).clamp(0.0, 1.0);
+    // One sheet the size of the window, springing up from its bottom edge with gentle
+    // Apple iOS depth scale (0.968 -> 1.0) and velocity-coupled motion blur sheen.
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
     let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
@@ -53,15 +55,31 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         .fixed_pos(sheet.min)
         // While it's moving, the pointer stays with what's under it, so a click doesn't
         // flash the hand of whatever slides past.
-        .interactable(t >= 1.0)
+        .interactable(tc >= 0.98 && motion < 0.08)
         .show(ctx, |ui| {
             let shown = sheet.intersect(screen);
             ui.set_clip_rect(shown.intersect(ui.clip_rect()));
-            // A soft shadow over the page it's covering, so its top edge isn't a hard cut.
-            // Once it's all the way up that's above the window.
-            if !app.fullscreen && t < 1.0 {
-                let band = Rect::from_min_max(pos2(sheet.left(), sheet.top() - 28.0), pos2(sheet.right(), sheet.top()));
-                super::shell::vgradient(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(screen), band, Color32::TRANSPARENT, theme::shade(0.3));
+            // Velocity-driven iOS motion blur veil & soft depth shadow over the page underneath.
+            if !app.fullscreen && tc < 0.995 {
+                let p = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(screen);
+                let dim_a = (0.36 * tc).clamp(0.0, 0.36);
+                if dim_a > 0.01 {
+                    p.rect_filled(screen, 0.0, theme::shade(dim_a));
+                }
+                if motion > 0.03 && crate::shader::glass_ready() {
+                    let blur = (motion * 5.5).min(5.5);
+                    crate::shader::frost(&p, screen, crate::shader::Frost { look: [blur, 1.25, 1.03], radius: 0.0, opacity: (motion * 0.72).min(0.72), fade: 0.0 });
+                }
+                let band = Rect::from_min_max(pos2(sheet.left(), sheet.top() - 32.0), pos2(sheet.right(), sheet.top()));
+                super::shell::vgradient(&p, band, Color32::TRANSPARENT, theme::shade(0.32));
+            }
+            // Subtle iOS depth scale while springing into place.
+            let scale = 0.968 + 0.032 * tc;
+            if (1.0 - scale).abs() > 0.0005 {
+                let c = screen.center().to_vec2();
+                ctx.set_transform_layer(layer(), egui::emath::TSTransform::from_translation(c) * egui::emath::TSTransform::from_scaling(scale) * egui::emath::TSTransform::from_translation(-c));
+            } else {
+                ctx.set_transform_layer(layer(), egui::emath::TSTransform::IDENTITY);
             }
             // Swallow input so the page underneath doesn't react.
             let sheet_id = ui.allocate_rect(shown, Sense::click_and_drag()).id;
@@ -469,14 +487,16 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
         let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, open);
-        let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
-        if t <= 0.0 {
+        let (t_raw, _vel) = theme::spring_bool_vel(ui.ctx(), "np-header-extras", hovered || focused, theme::SpringConfig::fluid());
+        let t = t_raw.clamp(0.0, 1.08);
+        let alpha = ((t_raw - 0.06) / 0.52).clamp(0.0, 1.0);
+        if t_raw <= 0.005 {
             ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false, false)));
             return Rect::NOTHING;
         }
         ui.add_space(8.0);
         let right = ui.cursor().right();
-        let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode, title_badge, switch_at);
+        let (w, focused) = header_extras(app, ui, full_w, t, alpha, false, no_lyrics, video_mode, title_badge, switch_at);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused, true)));
         Rect::from_x_y_ranges(right - full_w * t..=right, header.y_range())
     }).inner
@@ -502,25 +522,27 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // they were last frame.
     let state_id = egui::Id::unique("np-notch-extras");
     let (full_w, focused, near, menu_open, shown) = ui.ctx().data(|d| d.get_temp::<(f32, bool, Rect, bool, f32)>(state_id)).unwrap_or((220.0, false, Rect::NOTHING, false, 0.0));
-    let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, shown > 0.0);
+    let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, shown > 0.01);
     let want = hovered || focused || menu_open;
-    // The notch makes room first and they fade in once it has; going, they fade out
-    // first and then it closes up. Nothing shows half cut off by its edge.
-    let t = theme::anim_bool(ui.ctx(), "np-notch-extras", want || shown > 0.0, 0.16);
-    let shown = theme::anim_bool(ui.ctx(), "np-notch-extras-shown", want && t >= 1.0, 0.12);
-    // The ⋯ button, a gap, and as much room as the notch has made for them.
+    // Fluid interruptible Apple Liquid Glass spring: the floating capsule stretches out
+    // with silky momentum and slight organic bounce while chips flow straight into view.
+    let (t_raw, vel) = theme::spring_bool_vel(ui.ctx(), "np-notch-extras", want, theme::SpringConfig::fluid());
+    let t = t_raw.max(0.0);
+    let shown = ((t_raw - 0.06) / 0.50).clamp(0.0, 1.0);
+    let _ = vel;
+    // The ⋯ button, a gap, and as much room as the liquid capsule has stretched out for them.
     const GAP: f32 = 6.0;
-    let shown_w = if t > 0.0 { GAP + full_w * t } else { 0.0 };
+    let shown_w = if t > 0.005 { GAP + full_w * t } else { 0.0 };
     let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return Rect::NOTHING };
     let slot = n.max_rect();
     // Its actions (like, download, share…) are for what's heard: a song version standing
     // in for the music video.
     let open = options_menu(app, &mut n, heard, lyrics_menu, true);
     // Around the ⋯ button and all of them, out or not, and a little below the notch.
-    let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
-    let (full_w, focused) = if t > 0.0 {
+    let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 20.0, slot.top() - 4.0), pos2(slot.right() + 6.0, slot.bottom() + 26.0));
+    let (full_w, focused) = if t > 0.005 {
         n.add_space(GAP);
-        header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode, title_badge, switch_at)
+        header_extras(app, &mut n, full_w, t.clamp(0.0, 1.06), shown, true, no_lyrics, video_mode, title_badge, switch_at)
     } else {
         (full_w, false)
     };
@@ -1823,62 +1845,69 @@ fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> (Rect, Rect) {
     (Rect::from_center_size(header.center(), vec2(170.0, header.height())), header)
 }
 
-/// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
+/// Song or Video, in the middle of the header: one clean unified Liquid Glass capsule
+/// with a single fluid velocity-stretching sliding pill (zero double/misaligned chips).
 fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
-    let (rect, header) = song_video_switch_at(app, ui, header);
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    row.spacing_mut().item_spacing.x = 6.0;
-    let glass = theme::effective_glass(app.look().app.glass.switch, [12.0, 1.50, 1.05]);
-    if glass.is_some() || look.back.is_some() || look.stroke > 0.0 {
-        let back = Rect::from_center_size(header.center(), vec2(150.0, 42.0));
-        let radius = look.radius.unwrap_or(21.0);
-        if let Some(g) = glass {
-            crate::shader::frost(ui.painter(), back, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
-        }
+    let (_, header) = song_video_switch_at(app, ui, header);
+    let glass = theme::effective_glass(app.look().app.glass.switch, [2.8, 1.85, 1.06]);
+    let cap_w = 152.0_f32;
+    let cap_h = 40.0_f32;
+    let back = Rect::from_center_size(header.center(), vec2(cap_w, cap_h));
+    let radius = look.radius.unwrap_or(cap_h * 0.5).min(cap_h * 0.5);
+
+    if let Some(g) = glass {
+        let subtle = [g[0].min(3.2), g[1].max(1.75), g[2]];
+        crate::shader::frost(ui.painter(), back, crate::shader::Frost { look: subtle, radius, opacity: 1.0, fade: 0.0 });
+        theme::paint_glass_capsule(ui.painter(), back, radius, 0.07, 0.14, 0.0, true);
+    } else if look.back.is_some() || look.stroke > 0.0 {
         if let Some([y, blur, a]) = look.shadow {
             widgets::soft_shadow(ui, back.translate(vec2(0.0, y)), radius, blur, a);
         }
         let base = if look.back_black { Color32::BLACK } else { Color32::WHITE };
-        let back_a = look.back.unwrap_or(if glass.is_some() { 0.08 } else { 0.0 });
-        ui.painter().rect_filled(back, radius, theme::with_alpha(base, back_a));
+        ui.painter().rect_filled(back, radius, theme::with_alpha(base, look.back.unwrap_or(0.08)));
         if look.stroke > 0.0 {
             ui.painter().rect_stroke(back, radius, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, look.stroke)), egui::StrokeKind::Inside);
-        } else {
-            ui.painter().rect_stroke(back, radius, theme::glass_rim_stroke(true, false), egui::StrokeKind::Inside);
         }
-        theme::liquid_sheen_rect(ui.painter(), back, radius, true, 0.80);
-        super::shell::paint_specular_rim(ui.painter(), back, radius, 0.95);
     }
+
     let picked = app.video_picked();
-    let slide = theme::spring_bool(ui.ctx(), ui.scope_id().with("av-slide"), picked, theme::SpringConfig::fluid());
-    if glass.is_some() || look.selected.is_some() {
-        let x = egui::lerp(-36.0..=34.0, slide);
-        let cell = Rect::from_center_size(header.center() + vec2(x, 0.0), vec2(68.0, 34.0));
-        let cell_r = look.radius.unwrap_or(17.0);
-        if let Some(a) = look.selected {
-            ui.painter().rect_filled(cell, cell_r, theme::with_alpha(Color32::WHITE, a));
-            theme::liquid_sheen_rect(ui.painter(), cell, cell_r, true, 0.90);
-        } else {
-            theme::paint_glass_capsule(ui.painter(), cell, cell_r, 0.16, 0.45, 0.25, true);
-        }
-    }
-    let (song, video) = if look.plain {
-        // Plain words in the same places as the selected fill above.
-        let word = |ui: &mut Ui, label: &str, x: f32, on: bool| {
-            let r = Rect::from_center_size(header.center() + vec2(x, 0.0), vec2(68.0, 34.0));
-            let resp = named(ui.interact(r, ui.scope_id().with(("av", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let c = if on || resp.hovered() { Color32::WHITE } else { theme::text_dim() };
-            if !super::vector::paint(ui, &label.to_lowercase(), r.center(), 18.0, c) {
-                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.5), c);
-            }
-            widgets::focus_ring(ui, &resp, r, look.radius.unwrap_or(17.0));
-            resp.clicked()
-        };
-        (word(ui, crate::tr!("ui-song"), -36.0, !picked), word(ui, crate::tr!("ui-video"), 34.0, picked))
+    let (slide, vel) = theme::spring_bool_vel(ui.ctx(), ui.scope_id().with("av-slide"), picked, theme::SpringConfig::fluid());
+    let stretch = 1.0 + (vel.abs() * 0.045).min(0.20);
+    let pad = 4.0_f32;
+    let inner_h = cap_h - pad * 2.0;
+    let slot_w = (cap_w - pad * 2.0) * 0.5;
+    let left_cx = back.left() + pad + slot_w * 0.5;
+    let right_cx = back.right() - pad - slot_w * 0.5;
+    let pill_cx = egui::lerp(left_cx..=right_cx, slide).clamp(left_cx - 4.0, right_cx + 4.0);
+    let cell_size = vec2(slot_w * stretch, inner_h / stretch.sqrt());
+    let cell = Rect::from_center_size(pos2(pill_cx, back.center().y), cell_size);
+    let cell_r = cell.height() * 0.5;
+
+    // Single luminous active sliding pill (no overlapping `widgets::chip` boxes!).
+    let pill_fill = if let Some(a) = look.selected {
+        theme::with_alpha(Color32::WHITE, a.max(0.92))
     } else {
-        (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
+        Color32::from_rgba_unmultiplied(255, 255, 255, 238)
     };
+    ui.painter().rect_filled(cell.translate(vec2(0.0, 1.5)), cell_r, Color32::from_black_alpha(52));
+    ui.painter().rect_filled(cell, cell_r, pill_fill);
+    ui.painter().rect_stroke(cell, cell_r, egui::Stroke::new(0.8, Color32::from_white_alpha(175)), egui::StrokeKind::Inside);
+
+    let word = |ui: &mut Ui, label: &str, cx: f32, active_t: f32| {
+        let r = Rect::from_center_size(pos2(cx, back.center().y), vec2(slot_w, inner_h));
+        let resp = named(ui.interact(r, ui.scope_id().with(("av", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+        let idle_c = theme::lerp_color(Color32::from_white_alpha(190), Color32::WHITE, h);
+        let c = theme::lerp_color(idle_c, Color32::from_gray(18), active_t.clamp(0.0, 1.0));
+        if !super::vector::paint(ui, &label.to_lowercase(), r.center(), 18.0, c) {
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.0), c);
+        }
+        widgets::focus_ring(ui, &resp, r, inner_h * 0.5);
+        resp.clicked()
+    };
+    let song = word(ui, crate::tr!("ui-song"), left_cx, 1.0 - slide.clamp(0.0, 1.0));
+    let video = word(ui, crate::tr!("ui-video"), right_cx, slide.clamp(0.0, 1.0));
     if (song && picked) || (video && !picked) {
         // The switch is this play's choice: the "Show music videos" setting stays as it is.
         app.actions.push(Action::SongVideo(!picked));

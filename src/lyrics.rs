@@ -1008,7 +1008,7 @@ impl Client {
 }
 
 /// Still the app's old name: the lyrics API only takes requests from names it knows.
-const USER_AGENT: &str = concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (+https://github.com/grapedjuice/aeri)");
+const USER_AGENT: &str = concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (+https://github.com/byteWizard-zero/aeri-liquid-glass)");
 
 /// The stream request's form, without its token.
 fn stream_form<'a>(q: &Query) -> Vec<(&'a str, String)> {

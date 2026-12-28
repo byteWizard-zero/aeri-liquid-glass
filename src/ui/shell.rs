@@ -2404,17 +2404,17 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     if let Some(g) = glass {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
     }
-    // Pure optical crystal Liquid Glass capsule with clean smoked `0.26` dark tint so colorful albums
-    // visibly bend & smear right through the curved capsule edges (matching `kube.io` Image 9!).
+    // Pure optical crystal Liquid Glass capsule with clean smoked `0.24` dark tint (and ultra-clear
+    // `0.14` over Now Playing so the ambient aurora glows smoothly through without looking muddy!).
     let fill = if liquid && flat.is_none() {
-        bar_fill(None, look, if theme::light() { 0.36 } else { 0.26 })
+        bar_fill(None, look, if theme::light() { 0.34 } else { 0.24 })
     } else if glass.is_some() {
-        bar_fill(flat, look, bar_alpha.min(if theme::light() { 0.36 } else { 0.26 }))
+        bar_fill(flat, look, bar_alpha.min(if theme::light() { 0.34 } else { 0.24 }))
     } else {
         bar_fill(flat, look, (bar_alpha + 0.07).min(1.0))
     };
     let fill = match look.chrome.bar_np_alpha.filter(|_| app.np_open) {
-        Some(a) => theme::shade(if glass.is_some() { a.min(0.20) } else { a }),
+        Some(a) => theme::shade(if glass.is_some() { a.min(0.14) } else { a }),
         None => fill,
     };
     ui.painter().rect_filled(r, radius, fill);
@@ -2684,7 +2684,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let liquid_floating = app.glass_on && crate::shader::glass_ready();
     let is_floating = liquid_floating || look.chrome.player_bar == crate::preset::PlayerBar::Floating;
     let inset = if is_floating {
-        if liquid_floating { full.height() / 2.0 } else { look.chrome.bar_radius.min(full.height() / 2.0) }
+        if liquid_floating { full.height() * 0.56 + 10.0 } else { look.chrome.bar_radius.min(full.height() / 2.0) }
     } else {
         0.0
     };
