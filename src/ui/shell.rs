@@ -2359,7 +2359,7 @@ pub fn liquid_bar_rect(screen: Rect, side_w: f32, right_inset: f32, np: f32) -> 
     let cx_beside = screen.left() + side_w + avail_beside * 0.5;
     let beside = Rect::from_min_max(pos2(cx_beside - max_w_beside * 0.5, bottom - h), pos2(cx_beside + max_w_beside * 0.5, bottom));
 
-    let max_w_full = (screen.width() - 48.0).min(960.0).max(280.0);
+    let max_w_full = (screen.width() - 48.0).clamp(280.0, 960.0);
     let full = Rect::from_min_max(pos2(screen.center().x - max_w_full * 0.5, bottom - h), pos2(screen.center().x + max_w_full * 0.5, bottom));
     beside.lerp_towards(&full, np.clamp(0.0, 1.0))
 }

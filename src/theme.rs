@@ -1041,7 +1041,7 @@ impl SpringConfig {
 
     /// Exact Apple spring for menus, popovers, and modals (`stiffness: 380.0, damping: 28.0`).
     pub const fn popover() -> Self {
-        Self { response_sec: 0.3223206, damping_ratio: 0.71818484 }
+        Self { response_sec: 0.3223206, damping_ratio: 0.718_184_8 }
     }
 
     /// Tactile gel rebound (press/release, playful chips, glass droplets).

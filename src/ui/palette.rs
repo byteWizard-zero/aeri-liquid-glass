@@ -700,8 +700,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
-        let inner = (edit.id, chosen, run.and_then(|i| list.get(i).map(|e| e.cmd.clone())));
-        inner
+        (edit.id, chosen, run.and_then(|i| list.get(i).map(|e| e.cmd.clone())))
         });
         if frosted {
             theme::liquid_sheen_rect(ui.painter(), frame_resp.response.rect, palette_radius as f32, !theme::light(), 0.45);

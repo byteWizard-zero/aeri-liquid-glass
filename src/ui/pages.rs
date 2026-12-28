@@ -6756,6 +6756,7 @@ const APPLE_GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
 const APPLE_BLUE: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
 
 /// Paint a real zero-blur magnifying glass droplet thumb driven by jelly spring scale.
+#[allow(clippy::too_many_arguments)]
 fn paint_droplet_thumb(
     painter: &egui::Painter,
     center: egui::Pos2,
@@ -6784,6 +6785,7 @@ fn paint_droplet_thumb(
 }
 
 /// Paint a big lush `kube.io` / Apple iOS 26 Liquid Glass toggle switch inside `rect`.
+#[allow(clippy::too_many_arguments)]
 fn paint_liquid_switch(
     painter: &egui::Painter,
     rect: Rect,
