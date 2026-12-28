@@ -103,10 +103,10 @@ fn glass_tooltip_frame(style: &egui::Style) -> egui::Frame {
         .stroke(egui::Stroke::new(0.65, rim_col))
         .corner_radius(CornerRadius::same(radius))
         .shadow(egui::epaint::Shadow {
-            offset: [0, 8],
-            blur: 24,
+            offset: [0, if is_dark { 8 } else { 2 }],
+            blur: if is_dark { 24 } else { 10 },
             spread: 0,
-            color: theme::shade(if is_dark { 0.36 } else { 0.12 }),
+            color: theme::shade(if is_dark { 0.36 } else { 0.045 }),
         })
 }
 
@@ -1987,8 +1987,9 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
         let is_dark = !theme::light();
         let radius = ctx.global_style().visuals.menu_corner_radius.nw as f32;
         let painter = ctx.layer_painter(layer);
-        crate::shader::frost(&painter, rect, crate::shader::Frost { look: glass, radius, opacity: 1.0, fade: 0.0 });
-        theme::liquid_sheen_rect(&painter, rect, radius, is_dark, 0.30);
+        let menu_glass = if is_dark { glass } else { [glass[0].min(4.5), glass[1].min(1.35), glass[2]] };
+        crate::shader::frost(&painter, rect, crate::shader::Frost { look: menu_glass, radius, opacity: if is_dark { 1.0 } else { 0.72 }, fade: 0.0 });
+        theme::liquid_sheen_rect(&painter, rect, radius, is_dark, if is_dark { 0.30 } else { 0.18 });
     }
 }
 
@@ -2029,8 +2030,9 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
         let is_dark = !theme::light();
         let radius = theme::menu_radius() as f32;
         let painter = ctx.layer_painter(layer);
-        crate::shader::frost(&painter, rect, crate::shader::Frost { look: glass, radius, opacity: 1.0, fade: 0.0 });
-        theme::liquid_sheen_rect(&painter, rect, radius, is_dark, 0.26);
+        let modal_glass = if is_dark { glass } else { [glass[0].min(4.5), glass[1].min(1.35), glass[2]] };
+        crate::shader::frost(&painter, rect, crate::shader::Frost { look: modal_glass, radius, opacity: if is_dark { 1.0 } else { 0.72 }, fade: 0.0 });
+        theme::liquid_sheen_rect(&painter, rect, radius, is_dark, if is_dark { 0.26 } else { 0.16 });
     }
     if look.dialog_bottom_line {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dialog-line")));
@@ -2511,6 +2513,21 @@ pub fn disc_shadow(ui: &Ui, center: Pos2, r: f32, blur: f32, alpha: f32) {
 
 fn shadow_dropped(ui: &Ui, rect: Rect, radius: f32, blur: f32, alpha: f32, drop: i8) {
     let cr = CornerRadius::same(radius.clamp(0.0, 255.0) as u8);
+    if theme::light() {
+        // Light mode stays airy and spotless: no heavy charcoal halos under glass or cards.
+        let light_a = (alpha * 0.22).min(0.075);
+        if light_a <= 0.005 {
+            return;
+        }
+        let s = egui::epaint::Shadow {
+            offset: [0, drop.clamp(0, 4)],
+            blur: blur.clamp(0.0, 14.0) as u8,
+            spread: 0,
+            color: theme::shade(light_a),
+        };
+        ui.painter().add(s.as_shape(rect, cr));
+        return;
+    }
     // Tight ambient contact shadow under deeper penumbras for layered Liquid Glass depth.
     if blur >= 8.0 && alpha > 0.05 {
         let contact = egui::epaint::Shadow {

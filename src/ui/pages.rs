@@ -676,7 +676,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                 .stroke(egui::Stroke::NONE)
                 .corner_radius(ui.visuals().menu_corner_radius)
                 .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
-                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.36) })
+                .shadow(egui::epaint::Shadow { offset: [0, if theme::light() { 3 } else { 8 }], blur: if theme::light() { 10 } else { 24 }, spread: 0, color: theme::shade(if theme::light() { 0.05 } else { 0.36 }) })
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;

@@ -103,8 +103,8 @@ pub fn menu_fill() -> Color32 {
     if crate::shader::glass_ready() {
         let raw = look.menu_look.alpha;
         if light() {
-            let alpha = if raw >= 0.85 { 0.18 } else { raw.clamp(0.10, 0.28) };
-            return with_alpha(Color32::from_rgb(246, 246, 252), alpha);
+            let alpha = if raw >= 0.85 { 0.62 } else { raw.clamp(0.46, 0.72) };
+            return with_alpha(Color32::from_rgb(252, 252, 255), alpha);
         }
         let alpha = if raw >= 0.85 { 0.08 } else { raw.clamp(0.04, 0.14) };
         let color = crate::preset::colour(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
@@ -141,7 +141,7 @@ pub fn menu_fill_alpha(alpha: f32) -> Color32 {
     }
     if light() {
         if crate::shader::glass_ready() {
-            return with_alpha(Color32::from_rgb(246, 246, 252), alpha.clamp(0.10, 0.28));
+            return with_alpha(Color32::from_rgb(252, 252, 255), alpha.clamp(0.46, 0.72));
         }
         return Color32::WHITE;
     }
@@ -154,7 +154,13 @@ pub fn menu_fill_alpha(alpha: f32) -> Color32 {
 
 /// What popups and menus are drawn on.
 pub fn menu_frame(style: &egui::Style) -> egui::Frame {
-    egui::Frame::popup(style).fill(menu_fill())
+    let f = egui::Frame::popup(style).fill(menu_fill());
+    if light() {
+        f.shadow(egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: shade(0.045) })
+            .stroke(egui::Stroke::new(0.8, Color32::from_black_alpha(18)))
+    } else {
+        f
+    }
 }
 
 /// Translucent surface fill for dialogs, windows, and floating cards over Liquid Glass.
@@ -1263,22 +1269,28 @@ pub fn paint_glass_capsule(
     let a = active.clamp(0.0, 1.0);
     let r = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
 
-    // 1. Soft ambient elevation shadow underneath (~0 12px 32px -8px rgba(0,0,0,0.45)).
+    // 1. Soft ambient elevation shadow underneath (lush in dark mode; whisper-soft hairline lift in light mode).
     let elev = 1.0 + h * 0.18 + a * 0.12;
-    let shadow_inset = (rect.width().min(rect.height()) * 0.08).clamp(1.0, 8.0);
-    let base_shadow: f32 = if is_dark { 0.45 } else { 0.18 };
-    let shadow_base = egui::Rect::from_center_size(
-        rect.center() + egui::vec2(0.0, (12.0 * elev).min(rect.height() * 0.45 + 6.0)),
-        egui::vec2((rect.width() - shadow_inset * 2.0).max(2.0), (rect.height() - shadow_inset * 1.2).max(2.0)),
-    );
-    for (expand, weight) in [(10.0_f32, 0.11_f32), (5.0, 0.19), (1.0, 0.28)] {
-        let sr = shadow_base.expand(expand * elev);
-        let s_rad = (r + expand * 0.55).min(sr.width().min(sr.height()) * 0.5);
-        painter.rect_filled(
-            sr,
-            s_rad,
-            Color32::from_black_alpha(((base_shadow * weight).min(0.45_f32) * 255.0_f32) as u8),
+    if is_dark {
+        let shadow_inset = (rect.width().min(rect.height()) * 0.08).clamp(1.0, 8.0);
+        let base_shadow: f32 = 0.45;
+        let shadow_base = egui::Rect::from_center_size(
+            rect.center() + egui::vec2(0.0, (12.0 * elev).min(rect.height() * 0.45 + 6.0)),
+            egui::vec2((rect.width() - shadow_inset * 2.0).max(2.0), (rect.height() - shadow_inset * 1.2).max(2.0)),
         );
+        for (expand, weight) in [(10.0_f32, 0.11_f32), (5.0, 0.19), (1.0, 0.28)] {
+            let sr = shadow_base.expand(expand * elev);
+            let s_rad = (r + expand * 0.55).min(sr.width().min(sr.height()) * 0.5);
+            painter.rect_filled(
+                sr,
+                s_rad,
+                Color32::from_black_alpha(((base_shadow * weight).min(0.45_f32) * 255.0_f32) as u8),
+            );
+        }
+    } else {
+        let sr = rect.translate(egui::vec2(0.0, 1.5)).expand(1.0);
+        let s_rad = (r + 1.0).min(sr.width().min(sr.height()) * 0.5);
+        painter.rect_filled(sr, s_rad, Color32::from_black_alpha(9));
     }
 
     // 2. Ultra-low translucent glass body tint (0.04–0.12 dark, lightly lifted in light mode).
@@ -1380,22 +1392,24 @@ pub fn paint_liquid_thumb(
     let rect = egui::Rect::from_center_size(center, size);
     let r = size.x.min(size.y) * 0.5;
 
-    // 1. Soft subtle contact & lift drop shadow (3 concentric rounded-rect layers).
-    let shadow_a = if is_dark { 0.14 + 0.16 * k } else { 0.08 + 0.12 * k };
+    // 1. Soft subtle contact & lift drop shadow (clean whisper lift in light mode).
+    let shadow_a = if is_dark { 0.14 + 0.16 * k } else { 0.04 + 0.04 * k };
+    if is_dark {
+        painter.rect_filled(
+            rect.translate(egui::vec2(0.0, 2.2 + 3.6 * k)).expand(1.6 + 2.6 * k),
+            r + 1.6 + 2.6 * k,
+            Color32::from_black_alpha(((shadow_a * 0.36).min(0.22) * 255.0).round() as u8),
+        );
+        painter.rect_filled(
+            rect.translate(egui::vec2(0.0, 1.2 + 1.8 * k)).expand(0.6 + 1.0 * k),
+            r + 0.6 + 1.0 * k,
+            Color32::from_black_alpha(((shadow_a * 0.58).min(0.26) * 255.0).round() as u8),
+        );
+    }
     painter.rect_filled(
-        rect.translate(egui::vec2(0.0, 2.2 + 3.6 * k)).expand(1.6 + 2.6 * k),
-        r + 1.6 + 2.6 * k,
-        Color32::from_black_alpha(((shadow_a * 0.36).min(0.22) * 255.0).round() as u8),
-    );
-    painter.rect_filled(
-        rect.translate(egui::vec2(0.0, 1.2 + 1.8 * k)).expand(0.6 + 1.0 * k),
-        r + 0.6 + 1.0 * k,
-        Color32::from_black_alpha(((shadow_a * 0.58).min(0.26) * 255.0).round() as u8),
-    );
-    painter.rect_filled(
-        rect.translate(egui::vec2(0.0, 0.6 + 0.8 * k)),
+        rect.translate(egui::vec2(0.0, if is_dark { 0.6 + 0.8 * k } else { 1.0 })),
         r,
-        Color32::from_black_alpha(((shadow_a * 0.82).min(0.30) * 255.0).round() as u8),
+        Color32::from_black_alpha(((shadow_a * 0.82).min(if is_dark { 0.30 } else { 0.08 }) * 255.0).round() as u8),
     );
 
     // 2. Pure crisp solid white body at rest (0.98) -> fades all the way to 0.02 hollow
@@ -2561,9 +2575,14 @@ fn visuals() -> egui::Visuals {
     v.window_corner_radius = pr;
     v.menu_corner_radius = egui::CornerRadius::same(menu_radius());
     v.window_stroke = egui::Stroke::new(1.0, if p.app.menu_border > 0.0 { with_alpha(if light() { Color32::BLACK } else { Color32::WHITE }, p.app.menu_border) } else { glass(0.08) });
-    v.popup_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: shade(if light() { 0.16 } else { 0.5 }) };
+    v.popup_shadow = if light() {
+        egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: shade(0.045) }
+    } else {
+        egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: shade(0.5) }
+    };
     if let Some([y, blur, a]) = p.app.menu_look.shadow {
-        v.popup_shadow = egui::epaint::Shadow { offset: [0, y as i8], blur: blur.min(255.0) as u8, spread: 0, color: shade(a) };
+        let (b, al) = if light() { (blur.min(10.0), a.min(0.05)) } else { (blur.min(255.0), a) };
+        v.popup_shadow = egui::epaint::Shadow { offset: [0, if light() { (y as i8).min(3) } else { y as i8 }], blur: b as u8, spread: 0, color: shade(al) };
     }
     let r = egui::CornerRadius::same(p.chrome.radius.clamp(2.0, 28.0) as u8);
     for (w, fill) in [
