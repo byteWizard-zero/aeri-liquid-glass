@@ -1,0 +1,16 @@
+# Aeri Liquid Glass — The v0 → v10 Journey
+
+A candid engineering log of turning upstream **Aeri v0.5.1** (`grapedjuice/aeri`, GPL-3.0) into a pure optical **Apple Liquid Glass (iOS 26 / macOS Tahoe)** desktop music player—built with Rust, `egui`/`eframe 0.37`, and OpenGL/`glow` GLSL 3.30.
+
+| Milestone | What Changed | Screenshot |
+| :--- | :--- | :--- |
+| **v0 — Upstream Baseline** | Cloned `grapedjuice/aeri` v0.5.1, audited OpenGL/`glow` Dual Kawase glass pass & Win11 Acrylic backdrop, authored [`liquid_glass_spec.md`](liquid_glass_spec.md). | — |
+| **v1 — First Optical Pass** | Upgraded `GLASS_SHOW` with SDF squircle/capsule shapes, live `g.sharp` blit, dispersion, Fresnel, pointer glint; added `SpringConfig`, `LiquidLook`, and stock-compatible [`liquid-glass.json`](liquid-glass.json). Installed Rust + VS 2022 Build Tools. | — |
+| **v2 — Global Overhaul** | Fixed `settings_sheet()` alpha-stripping bug, added `theme::effective_glass(...)` so glass works on every surface by default (not locked to a single theme), fixed GL `READ_FRAMEBUFFER` / `TEXTURE0` hygiene bugs, and upgraded toggles/sliders/popups globally. | ![v2](v2_global_main.png) |
+| **v3 — Wireframe Borders Killed** | Caught harsh double white rectangular borders on docked Sidebar & Player Bar; added `dock_fade` and `size_soft` rim scaling in `GLASS_SHOW` and removed redundant strokes. | ![v3](v3_main.png) |
+| **v4 — Full-Bleed Floating Islands** | Caught `backdrop::shows()` returning early into flat olive-gray! Replaced docked black slabs with a detached `26px` Sidebar Island, 3 floating Top Bar capsules, centered `68px` Player Capsule, and iridescent aurora. Fixed opposing `refract()`/`mag_px` signs & blur crop clamping. | ![v4](v4_main.png) |
+| **v5 — Inset Settings Polish** | Cleared `Settings` cleanly below floating top capsules (`top: 64px`), balanced `interior_clear` so scrolled labels never double-ghost through UI text. | ![v5](v5_main.png) |
+| **v6–v7 — `kube.io` Pure Snell Glass** | Extracted exact math from `kube.io/blog/liquid-glass-css-svg/` & `pratikone/liquid-glass-WinUI`: Convex Squircle surface, `-60°` 5×-saturated chromatic crystal rims, `0.0px` `frost_droplet()`, sliding mercury nav pill, jelly transport physics, zero nested glass cards inside Settings. | ![v7](v7_main.png) |
+| **v8 — Bigger Draggable Toggles** | Added shared `theme::drag_toggle_step()` (1:1 tracking, velocity stretch, flick commit), scaled toggles up, added rounded-square glass exoskeletons & full-capsule mood chips. | ![v8](v8_main.png) |
+| **v9 — Seamless Rims & Fluid Blur** | Removed 7 stacked `hline`/`vline`/6-point arc hacks causing broken lines around pills & buttons; replaced with smooth clipped gradient sheen + single seamless anti-aliased hairline rim. | ![v9](v9_buttons_crop.png) |
+| **v10 — Final `kube.io` Masterpiece** | Tuned exact ribbed-bezel bending (`ior: 1.56`, `thickness: 52`, `bevel_slope: 2.8`, displacement `* 1.15`), subtle `2.8–3.8px` chrome blur, funky 5-ribbon wave aurora, clean `Jimi Hendrix` bottom capsule, **`76×40` `#30D158` toggles & `9px` `#0A84FF` sliders** turning into **100% hollow `1.48×` zero-blur crystal lenses** when hovered/dragged! | ![v10](v10_main.png) |
