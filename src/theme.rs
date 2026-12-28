@@ -1078,7 +1078,12 @@ impl SpringState {
     /// Advance toward `target` using sub-stepped semi-implicit Euler integration
     /// so motion stays stable across 60 Hz, 120 Hz, 144 Hz, and frame hitches.
     pub fn step(&mut self, target: f32, dt: f32) -> f32 {
-        let clamped_dt = dt.clamp(0.0, 0.05);
+        let clamped_dt = if dt.is_finite() { dt.clamp(0.0, 0.05) } else { 0.0 };
+        if !self.value.is_finite() || !self.velocity.is_finite() {
+            self.value = target;
+            self.velocity = 0.0;
+            return self.value;
+        }
         if clamped_dt <= 0.0 {
             return self.value;
         }
@@ -1091,7 +1096,7 @@ impl SpringState {
             self.velocity += accel * h;
             self.value += self.velocity * h;
         }
-        if self.settled(target) {
+        if !self.value.is_finite() || !self.velocity.is_finite() || self.settled(target) {
             self.value = target;
             self.velocity = 0.0;
         }
@@ -1483,6 +1488,17 @@ pub fn drag_toggle_step(
         return (if *on { 1.0 } else { 0.0 }, false, 0.0);
     }
 
+    // Read all Response/input state BEFORE acquiring egui's Context write lock in data_mut:
+    // resp.interact_pointer_pos() takes a read lock on the same RwLock and would self-deadlock.
+    let drag_started = resp.drag_started();
+    let dragged = resp.dragged();
+    let clicked = resp.clicked();
+    let pointer_x = if drag_started || dragged {
+        resp.interact_pointer_pos().map(|p| p.x)
+    } else {
+        None
+    };
+
     let (t_out, dragging, vel_out, needs_repaint, flipped_to) = ui.ctx().data_mut(|d| {
         let st = d.get_temp_mut_or_insert_with(id, || DragToggleState {
             spring: SpringState::new(target_init, cfg),
@@ -1494,20 +1510,20 @@ pub fn drag_toggle_step(
         st.spring.config = cfg;
         let mut flipped = None;
 
-        if resp.drag_started() {
+        if drag_started {
             st.dragging = true;
             st.drag_t = st.spring.value.clamp(0.0, 1.0);
             st.drag_vel = 0.0;
-            st.last_x = resp.interact_pointer_pos().map_or(track.center().x, |p| p.x);
+            st.last_x = pointer_x.unwrap_or(track.center().x);
         }
 
-        if st.dragging && resp.dragged() {
-            if let Some(p) = resp.interact_pointer_pos() {
-                let raw_t = ((p.x - left_x) / travel).clamp(0.0, 1.0);
-                let dx = p.x - st.last_x;
-                st.last_x = p.x;
-                let inst_v = dx / (travel * dt);
-                st.drag_vel = st.drag_vel * 0.65 + inst_v * 0.35;
+        if st.dragging && dragged {
+            if let Some(px) = pointer_x {
+                let raw_t = ((px - left_x) / travel).clamp(0.0, 1.0);
+                let dx = px - st.last_x;
+                st.last_x = px;
+                let inst_v = dx / (travel * dt.max(0.001));
+                st.drag_vel = (st.drag_vel * 0.65 + inst_v * 0.35).clamp(-10.0, 10.0);
                 // Silky subtle tracking lag (feels like dense liquid crystal under your finger!).
                 st.drag_t += (raw_t - st.drag_t) * (1.0 - (-dt * 28.0).exp());
                 st.spring.value = st.drag_t;
@@ -1528,7 +1544,7 @@ pub fn drag_toggle_step(
             return (v, false, st.spring.velocity, !st.spring.settled(target), flipped);
         }
 
-        if resp.clicked() {
+        if clicked {
             flipped = Some(!*on);
         }
         let target = if flipped.unwrap_or(*on) { 1.0 } else { 0.0 };
