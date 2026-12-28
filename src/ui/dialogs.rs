@@ -952,7 +952,8 @@ pub(super) fn search_field(ui: &mut Ui, query: &mut String, height: f32) -> bool
     if ui.memory(|m| m.focused().is_none()) {
         edit.request_focus();
     }
-    ui.ctx().data_mut(|d| d.insert_temp(focus_id, edit.has_focus()));
+    let has_focus = edit.has_focus();
+    ui.ctx().data_mut(|d| d.insert_temp(focus_id, has_focus));
     edit.changed()
 }
 
@@ -978,7 +979,8 @@ pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline:
         inner,
         edit.hint_text(egui::RichText::new(hint).color(theme::text_faint())).font(theme::regular(14.0)).frame(egui::Frame::NONE).desired_width(inner.width()),
     );
-    ui.ctx().data_mut(|d| d.insert_temp(focus_id, resp.has_focus()));
+    let has_focus = resp.has_focus();
+    ui.ctx().data_mut(|d| d.insert_temp(focus_id, has_focus));
     resp
 }
 

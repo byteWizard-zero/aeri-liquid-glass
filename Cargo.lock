@@ -8670,7 +8670,7 @@ dependencies = [
 
 [[package]]
 name = "ytm-rs"
-version = "10.0.2"
+version = "10.0.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
