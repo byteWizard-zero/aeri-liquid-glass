@@ -244,53 +244,70 @@ fn capture_loop(stop: &AtomicBool, inner: &Arc<Mutex<Inner>>) -> Result<(), Stri
     let channels = config.channels() as usize;
     let win_len = ((rate as usize) / 20).clamp(1024, 4096); // ~50 ms window
     let hop_len = (win_len / 2).max(512);
+    // Bounded channel keeps the real-time cpal audio callback completely free of heavy DSP.
+    let (tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(16);
 
     fn build<T: SizedSample>(
         device: &cpal::Device,
         cfg: cpal::StreamConfig,
         channels: usize,
-        rate: u32,
-        win_len: usize,
-        hop_len: usize,
-        inner: Arc<Mutex<Inner>>,
+        tx: crossbeam_channel::Sender<Vec<f32>>,
     ) -> Result<cpal::Stream, cpal::Error>
     where
         f32: FromSample<T>,
     {
-        let mut ring = Vec::<f32>::with_capacity(win_len * 2);
+        let ch = channels.max(1);
         let audio = move |data: &[T], _: &_| {
-            for frame in data.chunks(channels.max(1)) {
+            let mut mono = Vec::with_capacity(data.len() / ch + 1);
+            for frame in data.chunks(ch) {
                 let mut sum = 0.0f32;
                 for s in frame {
                     sum += f32::from_sample_(*s);
                 }
-                ring.push(sum / frame.len().max(1) as f32);
+                mono.push(sum / frame.len().max(1) as f32);
             }
-            while ring.len() >= win_len {
-                let slice = &ring[..win_len];
-                let rms = rms_of(slice);
-                let hz = detect_pitch(slice, rate);
-                push_frame(&inner, rms, hz);
-                ring.drain(..hop_len.min(ring.len()));
-            }
+            let _ = tx.try_send(mono);
         };
         let err = move |e: cpal::Error| {
-            log::warn!("sing mic stream: {e}");
+            use cpal::ErrorKind::Xrun;
+            if e.kind() != Xrun {
+                log::warn!("sing mic stream: {e}");
+            }
         };
         device.build_input_stream(cfg, audio, err, None)
     }
 
     let c = config.config();
     let stream = match config.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, c, channels, rate, win_len, hop_len, inner.clone()),
-        SampleFormat::I16 => build::<i16>(&device, c, channels, rate, win_len, hop_len, inner.clone()),
-        SampleFormat::I32 => build::<i32>(&device, c, channels, rate, win_len, hop_len, inner.clone()),
+        SampleFormat::F32 => build::<f32>(&device, c, channels, tx),
+        SampleFormat::I16 => build::<i16>(&device, c, channels, tx),
+        SampleFormat::I32 => build::<i32>(&device, c, channels, tx),
         f => return Err(format!("Unsupported microphone format: {f}")),
     }
     .map_err(|e| format!("Could not open microphone: {e}"))?;
     stream.play().map_err(|e| format!("Could not start microphone: {e}"))?;
+
+    let mut ring = Vec::<f32>::with_capacity(win_len * 2);
     while !stop.load(Ordering::Relaxed) {
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        match rx.recv_timeout(std::time::Duration::from_millis(40)) {
+            Ok(chunk) => {
+                ring.extend_from_slice(&chunk);
+                // Keep latency low if the thread ever falls behind.
+                if ring.len() > win_len * 4 {
+                    let drop_n = ring.len() - win_len * 2;
+                    ring.drain(..drop_n);
+                }
+                while ring.len() >= win_len {
+                    let slice = &ring[..win_len];
+                    let rms = rms_of(slice);
+                    let hz = detect_pitch(slice, rate);
+                    push_frame(inner, rms, hz);
+                    ring.drain(..hop_len.min(ring.len()));
+                }
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
     }
     Ok(())
 }

@@ -32,7 +32,7 @@ pub(super) fn chip(app: &mut App, ui: &mut Ui, compact: bool) -> bool {
         .inner;
     let resp = if ok && !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) { resp.on_hover_text(crate::tr!("sing-tip")) } else { resp };
     // Still getting the vocal ready: a dot on the chip, breathing.
-    if on && ok && sing::preparing() {
+    if on && ok && app.playing() && sing::preparing() {
         let t = ui.input(|i| i.time) as f32;
         let a = 0.35 + 0.45 * (0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin());
         let r = resp.rect;
@@ -125,6 +125,7 @@ fn controls(app: &mut App, ui: &mut Ui) {
     let on = sing::on();
     if on {
         let green = Color32::from_rgb(48, 209, 88);
+        let playing = app.playing();
         let status = if let Some(e) = sing::failed() {
             Some((crate::tr!("sing-failed", error = e), theme::RED))
         } else if !sing::track_ok() {
@@ -133,6 +134,8 @@ fn controls(app: &mut App, ui: &mut Ui) {
             Some(("Full vocals — drag Vocals left to 0% to mute".to_owned(), theme::text_dim()))
         } else if sing::out_of_step() {
             Some((crate::tr!("sing-out-of-step").to_owned(), theme::text_dim()))
+        } else if !playing {
+            Some(("Paused — press Play to start Sing".to_owned(), theme::text_dim()))
         } else if sing::preparing() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
             Some((crate::tr!("sing-preparing").to_owned(), theme::text_dim()))
@@ -364,8 +367,9 @@ pub(super) fn studio_overlay(app: &mut App, ctx: &egui::Context) {
     let is_dark = !theme::light();
     let green = Color32::from_rgb(48, 209, 88);
 
+    let playing = app.playing();
     let mic_snap = app.sing_mic.snapshot();
-    if mic_snap.running || sing::preparing() || sing::export::is_running() {
+    if mic_snap.running || (playing && sing::preparing()) || sing::export::is_running() {
         ctx.request_repaint_after(Duration::from_millis(33));
     }
 
@@ -403,6 +407,8 @@ pub(super) fn studio_overlay(app: &mut App, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     let (badge, bcol) = if !sing::on() {
                         ("Sing Off", theme::text_dim())
+                    } else if !playing {
+                        ("Paused — press Play", theme::text_dim())
                     } else if sing::preparing() {
                         ("Preparing…", accent(ui))
                     } else if sing::out_of_step() {
@@ -422,6 +428,9 @@ pub(super) fn studio_overlay(app: &mut App, ctx: &egui::Context) {
                         if widgets::pill(ui, "×", None, false).clicked() {
                             app.karaoke_studio = false;
                             app.sing_mic.stop();
+                        }
+                        if !playing && widgets::pill(ui, "Play", None, true).clicked() {
+                            app.toggle();
                         }
                         if widgets::pill(ui, if mic_snap.running { "Mic On" } else { "Mic Guide" }, None, mic_snap.running).clicked() {
                             if mic_snap.running {
