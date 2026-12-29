@@ -530,19 +530,31 @@ pub(super) fn bookmark_dialog(app: &mut App, ctx: &egui::Context) {
     let mut save = false;
     let mut cancel = false;
 
-    egui::Area::new(egui::Id::unique("smart-bookmark-dlg"))
+    let area_id = egui::Id::unique("smart-bookmark-dlg");
+    let first_open = ctx.memory(|m| m.area_rect(area_id)).is_none();
+    egui::Area::new(area_id)
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
+            // Paint subtle Liquid Glass refraction + buttery blur *behind* the dialog frame so text & pills stay razor sharp.
+            if crate::shader::glass_ready()
+                && let Some(last) = ctx.memory(|m| m.area_rect(area_id))
+            {
+                crate::shader::frost(
+                    ui.painter(),
+                    last,
+                    crate::shader::Frost { look: [5.5, 1.72, 1.05], radius: 22.0, opacity: 1.0, fade: 0.0 },
+                );
+            }
             let is_dark = !theme::light();
-            let fill = if is_dark { Color32::from_rgba_unmultiplied(18, 18, 28, 68) } else { Color32::from_rgba_unmultiplied(252, 252, 255, 165) };
+            let fill = if is_dark { Color32::from_rgba_unmultiplied(16, 16, 26, 132) } else { Color32::from_rgba_unmultiplied(250, 250, 255, 196) };
             let r_frame = egui::Frame::new()
                 .fill(fill)
                 .corner_radius(CornerRadius::same(22))
                 .stroke(theme::glass_rim_stroke(is_dark, false))
                 .shadow(theme::glass_shadow(6, 26, 0.34))
                 .inner_margin(egui::Margin::same(18));
-            let resp = r_frame.show(ui, |ui| {
+            r_frame.show(ui, |ui| {
                 ui.set_width(310.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Bookmark moment").font(theme::bold(15.5)).color(theme::text()));
@@ -556,6 +568,9 @@ pub(super) fn bookmark_dialog(app: &mut App, ctx: &egui::Context) {
                         .hint_text("Drop, Solo, Chorus…")
                         .desired_width(f32::INFINITY),
                 );
+                if first_open {
+                    te.request_focus();
+                }
                 if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     save = true;
                 }
@@ -593,13 +608,6 @@ pub(super) fn bookmark_dialog(app: &mut App, ctx: &egui::Context) {
                     }
                 });
             });
-            if crate::shader::glass_ready() {
-                crate::shader::frost(
-                    ui.painter(),
-                    resp.response.rect,
-                    crate::shader::Frost { look: [4.2, 1.72, 1.05], radius: 22.0, opacity: 1.0, fade: 0.0 },
-                );
-            }
         });
 
     if save {
@@ -679,14 +687,25 @@ pub(super) fn power_popover(app: &mut App, _ui: &mut Ui, anchor: &egui::Response
     if !app.smart.power_open {
         return;
     }
-    let popup = popup.open(true);
+    let popup_frame = {
+        let is_dark = !theme::light();
+        let fill = if is_dark { Color32::from_rgba_unmultiplied(16, 16, 26, 132) } else { Color32::from_rgba_unmultiplied(250, 250, 255, 198) };
+        egui::Frame::new()
+            .fill(fill)
+            .corner_radius(CornerRadius::same(22))
+            .stroke(theme::glass_rim_stroke(is_dark, false))
+            .shadow(theme::glass_shadow(6, 26, 0.34))
+            .inner_margin(egui::Margin::same(16))
+    };
+    let popup = popup.frame(popup_frame).open(true);
     let shown = popup.show(|ui| {
         ui.set_width(304.0);
         ui.spacing_mut().item_spacing.y = 8.0;
 
         ui.horizontal(|ui| {
-            widgets::icon_at(ui, ui.cursor().min + vec2(8.0, 9.0), icon::SPARKLES, 15.0, app.accent_color());
-            ui.add_space(22.0);
+            let (ir, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+            widgets::icon_at(ui, ir.center(), icon::SPARKLES, 15.0, app.accent_color());
+            ui.add_space(4.0);
             ui.label(RichText::new("Power-User Controls").font(theme::bold(14.0)).color(theme::text()));
         });
         widgets::menu_divider(ui);
@@ -815,12 +834,12 @@ pub(super) fn smart_mixes_shelf(app: &mut App, ui: &mut Ui) {
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                         let hov = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
                         let is_dark = !theme::light();
-                        // Subtle colored glass card tint.
-                        let base = if is_dark { Color32::from_rgba_unmultiplied(18, 18, 28, (64.0 + 36.0 * hov) as u8) } else { Color32::from_rgba_unmultiplied(250, 250, 255, (150.0 + 40.0 * hov) as u8) };
+                        // Subtle colored glass card tint — clipped strictly inside the rounded card so nothing bleeds outside.
+                        let base = if is_dark { Color32::from_rgba_unmultiplied(18, 18, 28, (88.0 + 38.0 * hov) as u8) } else { Color32::from_rgba_unmultiplied(250, 250, 255, (165.0 + 36.0 * hov) as u8) };
                         ui.painter().rect_filled(r, 18.0, base);
-                        // Ambient accent wash on top-left corner.
-                        ui.painter().circle_filled(pos2(r.left() + 34.0, r.top() + 26.0), 42.0, theme::with_alpha(mix.accent, 0.22 + 0.12 * hov));
-                        ui.painter().rect_stroke(r, 18.0, Stroke::new(0.85, theme::with_alpha(mix.accent, 0.28 + 0.24 * hov)), egui::StrokeKind::Inside);
+                        // Soft inner accent wash clipped cleanly to card bounds.
+                        ui.painter().rect_filled(r, 18.0, theme::with_alpha(mix.accent, 0.14 + 0.08 * hov));
+                        ui.painter().rect_stroke(r, 18.0, Stroke::new(0.85, theme::with_alpha(mix.accent, 0.34 + 0.24 * hov)), egui::StrokeKind::Inside);
 
                         let tx = r.left() + 14.0;
                         ui.painter().text(pos2(tx, r.top() + 20.0), Align2::LEFT_TOP, mix.title, theme::bold(14.0), theme::text());
@@ -865,13 +884,24 @@ pub(super) fn smart_mix_dialog(app: &mut App, ctx: &egui::Context) {
     let mut play_idx = None;
     let mut shuffle = false;
 
-    egui::Area::new(egui::Id::unique("smart-mix-sheet"))
+    let area_id = egui::Id::unique("smart-mix-sheet");
+    egui::Area::new(area_id)
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
+            // Paint subtle Liquid Glass refraction + buttery blur *behind* the sheet frame so track rows stay razor sharp.
+            if crate::shader::glass_ready()
+                && let Some(last) = ctx.memory(|m| m.area_rect(area_id))
+            {
+                crate::shader::frost(
+                    ui.painter(),
+                    last,
+                    crate::shader::Frost { look: [5.5, 1.72, 1.05], radius: 24.0, opacity: 1.0, fade: 0.0 },
+                );
+            }
             let is_dark = !theme::light();
-            let fill = if is_dark { Color32::from_rgba_unmultiplied(16, 16, 26, 72) } else { Color32::from_rgba_unmultiplied(252, 252, 255, 175) };
-            let out = egui::Frame::new()
+            let fill = if is_dark { Color32::from_rgba_unmultiplied(16, 16, 26, 134) } else { Color32::from_rgba_unmultiplied(250, 250, 255, 198) };
+            egui::Frame::new()
                 .fill(fill)
                 .corner_radius(CornerRadius::same(24))
                 .stroke(theme::glass_rim_stroke(is_dark, false))
@@ -917,9 +947,6 @@ pub(super) fn smart_mix_dialog(app: &mut App, ctx: &egui::Context) {
                         }
                     });
                 });
-            if crate::shader::glass_ready() {
-                crate::shader::frost(ui.painter(), out.response.rect, crate::shader::Frost { look: [5.0, 1.72, 1.05], radius: 24.0, opacity: 1.0, fade: 0.0 });
-            }
         });
 
     if let Some(i) = play_idx {
@@ -1336,5 +1363,17 @@ mod tests {
         assert_eq!(CardFormat::Discord.size(), (1200, 630));
         assert_eq!(CardFormat::Story.size(), (1080, 1350));
         assert_eq!(safe_slug("Sao Paulo X Hollow Purple!"), "sao-paulo-x-hollow-purple");
+    }
+
+    #[test]
+    fn frost_is_always_painted_before_frame_content() {
+        let src = include_str!("smart.rs");
+        for fn_name in ["pub(super) fn bookmark_dialog", "pub(super) fn smart_mix_dialog"] {
+            let start = src.find(fn_name).expect("dialog exists");
+            let rest = &src[start..];
+            let frost_pos = rest.find("crate::shader::frost(").expect("frost call exists");
+            let frame_pos = rest.find("Frame::new()").expect("frame exists");
+            assert!(frost_pos < frame_pos, "{fn_name} must paint shader::frost BEFORE Frame::new().show(...)");
+        }
     }
 }
