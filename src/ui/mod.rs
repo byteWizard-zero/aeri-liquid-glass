@@ -3105,26 +3105,12 @@ impl eframe::App for App {
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
         crate::shader::set_glass_on(self.glass_on);
-        crate::shader::set_liquid_params(match self.look().app.liquid {
-            Some(l) => {
-                let mut p = crate::shader::LiquidParams::default();
-                p.ior = l.ior;
-                p.bevel_width = l.bevel_width;
-                p.bevel_curve = l.bevel_curve;
-                p.bevel_slope = (p.bevel_slope * l.refraction).clamp(0.0, 4.0);
-                p.thickness = (p.thickness * l.refraction.max(0.1)).clamp(0.0, 48.0);
-                p.dispersion = l.dispersion;
-                p.specular = (l.fresnel * 1.6).clamp(0.0, 2.0);
-                p.glint = l.glint;
-                p.adaptive_tint = if l.adaptive_tint { if l.clear_mode { 0.45 } else { 0.85 } } else { 0.0 };
-                p.enabled = self.glass_on;
-                p
-            }
-            None => crate::shader::LiquidParams {
-                enabled: self.glass_on,
-                ..crate::shader::LiquidParams::default()
-            },
-        });
+        // Preserve the user's Liquid Glass Studio sliders & presets; only sync master enable.
+        let mut lp = crate::shader::liquid_params();
+        if lp.enabled != self.glass_on {
+            lp.enabled = self.glass_on;
+            crate::shader::set_liquid_params(lp);
+        }
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
         self.sync_heart_likes(&ctx, now);
