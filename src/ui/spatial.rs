@@ -215,7 +215,18 @@ fn status_banner(ui: &mut Ui, ctx: &StatusCtx<'_>) {
 }
 
 fn cache_bar(ui: &mut Ui, accent: Color32) {
-    let cs = spatial::cache::stats();
+    let cache_id = egui::Id::unique("spatial-cache-stats-snap");
+    let now = ui.input(|i| i.time);
+    let ver = spatial::cache::version();
+    let cached = ui.ctx().data(|d| d.get_temp::<(u64, f64, spatial::cache::CacheStats)>(cache_id));
+    let mut cs = match cached {
+        Some((v, t, s)) if v == ver && (now - t) < 1.0 => s,
+        _ => {
+            let fresh = spatial::cache::stats();
+            ui.ctx().data_mut(|d| d.insert_temp(cache_id, (ver, now, fresh)));
+            fresh
+        }
+    };
     let cur_limit = spatial::cache::limit_mb();
     let frac = if cs.limit_bytes > 0 { (cs.used_bytes as f32 / cs.limit_bytes as f32).clamp(0.0, 1.0) } else { 0.0 };
 
@@ -233,14 +244,23 @@ fn cache_bar(ui: &mut Ui, accent: Color32) {
             .font(theme::semibold(11.5))
             .color(if frac > 0.90 { Color32::from_rgb(255, 198, 78) } else { theme::text_dim() }),
         );
+        if cache_refresh_icon(ui).clicked() {
+            spatial::cache::bump_version();
+            cs = spatial::cache::stats();
+            ui.ctx().data_mut(|d| d.insert_temp(cache_id, (spatial::cache::version(), now, cs)));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::chip(ui, "Clear", false).clicked() {
                 spatial::cache::clear_all();
+                let fresh = spatial::cache::stats();
+                ui.ctx().data_mut(|d| d.insert_temp(cache_id, (spatial::cache::version(), now, fresh)));
             }
             for &mb in spatial::cache::LIMIT_PRESETS_MB.iter().rev() {
                 let lbl = if mb >= 1024 { format!("{} GB", mb / 1024) } else { format!("{mb} MB") };
                 if widgets::chip(ui, &lbl, cur_limit == mb).clicked() {
                     spatial::cache::set_limit_mb(mb);
+                    let fresh = spatial::cache::stats();
+                    ui.ctx().data_mut(|d| d.insert_temp(cache_id, (spatial::cache::version(), now, fresh)));
                 }
             }
         });
@@ -254,6 +274,32 @@ fn cache_bar(ui: &mut Ui, accent: Color32) {
         2.0,
         fill_c,
     );
+}
+
+/// Crisp vector refresh icon button matching Aeri's top navigation bar.
+fn cache_refresh_icon(ui: &mut Ui) -> egui::Response {
+    const D: f32 = 22.0;
+    const SIZE: f32 = 13.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(D, D), Sense::click());
+    let resp = resp.on_hover_text("Refresh spatial cache usage").on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+    if h > 0.01 {
+        ui.painter().circle_filled(rect.center(), D * 0.5, theme::glass(0.12 * h));
+    }
+    let col = theme::lerp_color(theme::text_dim(), theme::text(), h);
+    let unit = SIZE * (if resp.is_pointer_button_down_on() { 0.88 } else { 1.0 }) / 24.0;
+    let at = |x: f32, y: f32| rect.center() + vec2(x - 12.0, y - 12.0) * unit;
+    let stroke = Stroke::new(2.1 * unit, col);
+    let mut arc: Vec<egui::Pos2> = (0..=28)
+        .map(|i| {
+            let a = (i as f32 / 28.0) * 1.65 * std::f32::consts::PI - 0.5;
+            at(12.0 + 8.5 * a.cos(), 12.0 + 8.5 * a.sin())
+        })
+        .collect();
+    let tip = *arc.last().unwrap_or(&at(20.0, 9.0));
+    ui.painter().add(egui::Shape::line(std::mem::take(&mut arc), stroke));
+    ui.painter().add(egui::Shape::line(vec![tip + vec2(-3.5 * unit, -2.5 * unit), tip, tip + vec2(2.8 * unit, -3.2 * unit)], stroke));
+    resp
 }
 
 /// Interactive circular **3D Soundstage Orbit Pad** — drag any of the 6 colored stem orbs around your head.

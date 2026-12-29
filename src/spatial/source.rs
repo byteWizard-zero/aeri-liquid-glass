@@ -388,8 +388,19 @@ fn feed_loop(
         return;
     }
 
-    // Skip to start_frame.
-    let mut skip = start_frame as usize * 2;
+    // If starting right near 0:00 (after only the 0.25s settle delay), start decoding at
+    // frame 0 so chunk 0 itself is canonically aligned and cached!
+    let base_abs_frame = (base.as_secs_f64() * song_rate as f64).round() as u64;
+    let initial_skip = start_frame as usize;
+    let snap_to_zero = base_abs_frame == 0 && initial_skip <= song_rate as usize;
+    let (decode_skip, mut abs_frame, mut first_lead_trim) = if snap_to_zero {
+        (0usize, 0u64, initial_skip)
+    } else {
+        (initial_skip, base_abs_frame + start_frame, 0usize)
+    };
+
+    // Skip to decode_skip frames from `base`.
+    let mut skip = decode_skip * 2;
     while skip > 0 {
         if dead() {
             return;
@@ -404,9 +415,6 @@ fn feed_loop(
     let stride_song = ((STRIDE_FRAMES as f64) * (song_rate as f64 / MODEL_RATE as f64)).round() as usize;
     let overlap_song = seg_song.saturating_sub(stride_song);
 
-    // Absolute song-relative frame index so cache chunks match across seeks & repeats!
-    let base_abs_frame = (base.as_secs_f64() * song_rate as f64).round() as u64 + start_frame;
-    let mut abs_frame = base_abs_frame;
     let mut song_key = song_key.or_else(|| shared.spatial_key());
 
     // Lazy-spawn the worker ONLY when we actually hit a cache miss!
@@ -428,28 +436,31 @@ fn feed_loop(
         let chunk_idx = (abs_frame / stride_song.max(1) as u64) as u32;
         let chunk_origin = chunk_idx as u64 * stride_song as u64;
         let trim = abs_frame.saturating_sub(chunk_origin) as usize;
+        let effective_trim = if first_lead_trim > 0 { first_lead_trim } else { trim };
 
         // 1) Try instant zero-CPU disk cache hit first (exact sample-trimmed on mid-chunk seek)!
         if let Some(key) = song_key.as_deref()
             && let Some(mut cached) = cache::load_chunk(key, chunk_idx, song_rate, cursor)
-            && trim < cached.frames
+            && effective_trim < cached.frames
         {
-            if trim > 0 {
-                cached.frames -= trim;
-                cached.mix.drain(..trim * 2);
+            if effective_trim > 0 {
+                cached.frames -= effective_trim;
+                cached.mix.drain(..effective_trim * 2);
                 for stem in &mut cached.stems {
-                    stem.drain(..trim * 2);
+                    stem.drain(..effective_trim * 2);
                 }
             }
             let frames = cached.frames;
+            let advance = frames + effective_trim;
+            first_lead_trim = 0;
             CTL.state.store(EngineState::Cached as u8, Ordering::Relaxed);
             // Advance decoder past this cached chunk so a later miss starts cleanly.
-            let mut to_skip = frames * 2;
-            let already = buf_l.len().min(frames);
+            let mut to_skip = advance * 2;
+            let already = buf_l.len().min(advance);
             if already > 0 {
                 buf_l.drain(..already);
                 buf_r.drain(..already);
-                to_skip = (frames - already) * 2;
+                to_skip = (advance - already) * 2;
             }
             let mut eof = false;
             while to_skip > 0 {
@@ -463,7 +474,7 @@ fn feed_loop(
                 to_skip -= 1;
             }
             cursor += frames as u64;
-            abs_frame += frames as u64;
+            abs_frame += advance as u64;
             prev_tail = None;
 
             let mut pending = cached;
@@ -559,8 +570,15 @@ fn feed_loop(
         }
         CTL.state.store(EngineState::Live as u8, Ordering::Relaxed);
 
-        // Resample each of the 6 stems back to song_rate (`valid_song` frames).
-        let emit_frames = if eof { valid_song } else { stride_song.min(valid_song) };
+        // If this miss started mid-chunk (`trim > 0`), emit only the bridge up to the next
+        // canonical `stride_song` boundary so every following chunk has `trim == 0` and caches!
+        let emit_frames = if eof {
+            valid_song
+        } else if trim > 0 {
+            (stride_song - trim).max(1).min(valid_song)
+        } else {
+            stride_song.min(valid_song)
+        };
         let mut stems_interleaved: [Vec<f32>; NUM_STEMS] = std::array::from_fn(|_| Vec::with_capacity(emit_frames * 2));
         let mut new_tail: [Vec<f32>; NUM_STEMS] = std::array::from_fn(|_| Vec::with_capacity(overlap_song * 2));
 
@@ -586,8 +604,8 @@ fn feed_loop(
                 stems_interleaved[s_idx].push(r);
             }
 
-            if !eof && valid_song > stride_song {
-                for f in stride_song..valid_song {
+            if !eof && valid_song > emit_frames {
+                for f in emit_frames..valid_song {
                     new_tail[s_idx].push(sl[f]);
                     new_tail[s_idx].push(sr[f]);
                 }
@@ -600,15 +618,27 @@ fn feed_loop(
             mix_interleaved.push(buf_r[f]);
         }
 
-        let block = StemBlock { start: cursor, frames: emit_frames, mix: mix_interleaved, stems: stems_interleaved };
-        // Persist canonically-aligned chunks (trim == 0) for exact instant seek & repeat!
+        let mut block = StemBlock { start: cursor, frames: emit_frames, mix: mix_interleaved, stems: stems_interleaved };
+        // Persist every canonically aligned chunk (`trim == 0`) — including chunk 0 even when
+        // playback settled 0.25s in!
         if trim == 0
             && let Some(key) = song_key.as_deref()
         {
             cache::store_chunk(key, chunk_idx, song_rate, &block);
         }
 
-        cursor += emit_frames as u64;
+        // Trim the small 0.25s start-of-song settle prefix only on the outgoing audio block.
+        let out_trim = first_lead_trim;
+        first_lead_trim = 0;
+        if out_trim > 0 && out_trim < block.frames {
+            block.frames -= out_trim;
+            block.mix.drain(..out_trim * 2);
+            for stem in &mut block.stems {
+                stem.drain(..out_trim * 2);
+            }
+        }
+
+        cursor += block.frames as u64;
         abs_frame += emit_frames as u64;
         prev_tail = if eof { None } else { Some(new_tail) };
 

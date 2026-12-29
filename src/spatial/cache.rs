@@ -124,6 +124,7 @@ pub fn clear_all() {
             }
         }
     }
+    bump_version();
     push_notice("Spatial cache cleared");
 }
 
@@ -195,6 +196,7 @@ pub fn load_chunk_in(root: &Path, song_key: &str, chunk_idx: u32, song_rate: u32
 
     let mix = decode_slice(0);
     let stems = std::array::from_fn(|i| decode_slice((i + 1) * samples_per));
+    log::info!("spatial cache: HIT {song_key}/{chunk_idx:04}.scache ({frames} frames)");
     Some(StemBlock { start: expected_start, frames, mix, stems })
 }
 
@@ -242,10 +244,23 @@ pub fn store_chunk_in(root: &Path, limit_bytes: u64, song_key: &str, chunk_idx: 
         && f.flush().is_ok()
     {
         drop(f);
-        let _ = std::fs::rename(&tmp, &path);
+        if std::fs::rename(&tmp, &path).is_ok() {
+            log::info!("spatial cache: STORED {song_key}/{chunk_idx:04}.scache ({} bytes)", out.len());
+            bump_version();
+        }
     } else {
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+static CACHE_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub fn version() -> u64 {
+    CACHE_VERSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn bump_version() {
+    CACHE_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Randomly evicts non-active cached song folders until total size + `incoming` is <= 70% of `limit`.
@@ -344,6 +359,20 @@ mod tests {
         let removed = enforce_quota_in(&dir, 10_000, Some("s_active"), 0);
         assert!(removed >= 2, "must evict at least 2 inactive songs, got {removed}");
         assert!(dir.join("s_active").exists(), "active song must never be evicted");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn version_bumps_on_store_and_clear() {
+        let dir = std::env::temp_dir().join(format!("aeri-spcache-ver-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let v0 = version();
+        let frames = 256;
+        let mix = vec![0.1f32; frames * 2];
+        let stems: [Vec<f32>; NUM_STEMS] = std::array::from_fn(|_| vec![0.1f32; frames * 2]);
+        let block = StemBlock { start: 0, frames, mix, stems };
+        store_chunk_in(&dir, 50 * 1024 * 1024, "s_ver", 0, 48_000, &block);
+        assert!(version() > v0, "storing a chunk must bump cache version so UI refreshes live");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
