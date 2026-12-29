@@ -152,10 +152,60 @@ pub fn menu_fill_alpha(alpha: f32) -> Color32 {
     with_alpha(color, alpha)
 }
 
+static GLASS_COLOR_GLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static GLASS_GLOW_COLOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_le_bytes(RED.to_array()));
+
+/// Controls whether floating glass surfaces use pure clean glass elevation (`false`)
+/// or a dynamic album-art-colored ambient glow blur (`true`).
+pub fn set_glass_color_glow(on: bool, accent: Color32) {
+    GLASS_COLOR_GLOW.store(on, std::sync::atomic::Ordering::Relaxed);
+    GLASS_GLOW_COLOR.store(u32::from_le_bytes(accent.to_array()), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn glass_color_glow() -> bool {
+    GLASS_COLOR_GLOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn glass_glow_color() -> Color32 {
+    let [r, g, b, a] = GLASS_GLOW_COLOR.load(std::sync::atomic::Ordering::Relaxed).to_le_bytes();
+    Color32::from_rgba_premultiplied(r, g, b, a)
+}
+
+/// Clean crystal elevation shadow — zero murky dark smudge in Clean Glass mode,
+/// or a soft dynamic album-art-tinted blur halo when Colored Glow is enabled.
+pub fn glass_shadow(offset_y: i8, blur: u8, strength: f32) -> egui::epaint::Shadow {
+    if glass_color_glow() {
+        let a = (strength * (if light() { 0.42 } else { 0.58 })).clamp(0.06, 0.34);
+        egui::epaint::Shadow {
+            offset: [0, offset_y.min(6)],
+            blur: blur.clamp(14, 38),
+            spread: 0,
+            color: with_alpha(glass_glow_color(), a),
+        }
+    } else {
+        // Ultra-airy clean glass hairline lift — no heavy black halos.
+        let a = if light() { (strength * 0.14).clamp(0.02, 0.05) } else { (strength * 0.22).clamp(0.03, 0.09) };
+        egui::epaint::Shadow {
+            offset: [0, offset_y.clamp(0, 4)],
+            blur: blur.clamp(6, 14),
+            spread: 0,
+            color: shade(a),
+        }
+    }
+}
+
 /// What popups and menus are drawn on.
 pub fn menu_frame(style: &egui::Style) -> egui::Frame {
     let f = egui::Frame::popup(style).fill(menu_fill());
-    if light() {
+    if crate::shader::glass_ready() {
+        let rim = if light() {
+            Color32::from_black_alpha(18)
+        } else {
+            Color32::from_white_alpha(46)
+        };
+        f.shadow(glass_shadow(4, 24, 0.38))
+            .stroke(egui::Stroke::new(0.75, rim))
+    } else if light() {
         f.shadow(egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: shade(0.045) })
             .stroke(egui::Stroke::new(0.8, Color32::from_black_alpha(18)))
     } else {
@@ -2575,12 +2625,16 @@ fn visuals() -> egui::Visuals {
     v.window_corner_radius = pr;
     v.menu_corner_radius = egui::CornerRadius::same(menu_radius());
     v.window_stroke = egui::Stroke::new(1.0, if p.app.menu_border > 0.0 { with_alpha(if light() { Color32::BLACK } else { Color32::WHITE }, p.app.menu_border) } else { glass(0.08) });
-    v.popup_shadow = if light() {
+    v.popup_shadow = if crate::shader::glass_ready() {
+        glass_shadow(4, 24, 0.38)
+    } else if light() {
         egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: shade(0.045) }
     } else {
         egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: shade(0.5) }
     };
-    if let Some([y, blur, a]) = p.app.menu_look.shadow {
+    if !crate::shader::glass_ready()
+        && let Some([y, blur, a]) = p.app.menu_look.shadow
+    {
         let (b, al) = if light() { (blur.min(10.0), a.min(0.05)) } else { (blur.min(255.0), a) };
         v.popup_shadow = egui::epaint::Shadow { offset: [0, if light() { (y as i8).min(3) } else { y as i8 }], blur: b as u8, spread: 0, color: shade(al) };
     }

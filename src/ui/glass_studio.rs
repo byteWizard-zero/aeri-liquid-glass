@@ -120,7 +120,12 @@ pub fn load(get: impl Fn(&str) -> Option<String>) {
     p.vibrancy = num("glass_vibrancy", 0.9, 2.2, p.vibrancy);
     p.specular = num("glass_specular", 0.0, 2.2, p.specular);
     p.glint = num("glass_glint", 0.0, 1.0, p.glint);
+    p.bevel_slope = num("glass_warp", 0.8, 4.5, p.bevel_slope);
+    p.bevel_width = num("glass_bevel_width", 12.0, 64.0, p.bevel_width);
+    p.bevel_curve = num("glass_bevel_curve", 1.5, 5.0, p.bevel_curve);
     shader::set_liquid_params(p);
+    let color_glow = get("glass_color_glow").is_some_and(|v| v == "1");
+    theme::set_glass_color_glow(color_glow, theme::glass_glow_color());
 }
 
 /// Saves current optical shader settings to `app.ron`.
@@ -132,6 +137,9 @@ pub fn save(storage: &mut dyn eframe::Storage) {
     storage.set_string("glass_vibrancy", format!("{:.2}", p.vibrancy));
     storage.set_string("glass_specular", format!("{:.2}", p.specular));
     storage.set_string("glass_glint", format!("{:.2}", p.glint));
+    storage.set_string("glass_warp", format!("{:.2}", p.bevel_slope));
+    storage.set_string("glass_bevel_width", format!("{:.1}", p.bevel_width));
+    storage.set_string("glass_bevel_curve", format!("{:.2}", p.bevel_curve));
 }
 
 /// Renders the **Liquid Glass Studio** section inside Settings › Appearance.
@@ -162,7 +170,40 @@ pub(super) fn section(app: &mut App, ui: &mut Ui) {
             });
             ui.add_space(4.0);
 
+            // Glass atmosphere toggle: Clean Glass (no dark shadows) vs Dynamic Colored Glow.
+            super::pages::setting_row(
+                ui,
+                "Glass atmosphere",
+                Some("Clean crystal edges with no dark halos, or dynamic album-art colored glow blur"),
+                |ui| {
+                    let glow = theme::glass_color_glow();
+                    ui.horizontal(|ui| {
+                        if widgets::pill(ui, "Clean Glass", None, !glow).clicked() {
+                            theme::set_glass_color_glow(false, app.accent_color());
+                            ui.ctx().request_repaint();
+                        }
+                        if widgets::pill(ui, "Colored Glow", None, glow).clicked() {
+                            theme::set_glass_color_glow(true, app.accent_color());
+                            ui.ctx().request_repaint();
+                        }
+                    });
+                },
+            );
+            super::pages::divider(ui);
+
             let slider_w = 210.0;
+            super::pages::setting_row_wide(ui, "Edge warp", Some("Curved-lens distortion strength along glass rims"), slider_w, |ui| {
+                super::pages::slider_track_home(ui, &mut p.bevel_slope, (0.8, 4.5, 0.05), Some(0.8), Some(2.8), slider_w, "Edge warp");
+            });
+            super::pages::divider(ui);
+            super::pages::setting_row_wide(ui, "Lens curve width", Some("Width of the curved glass meniscus rim (px)"), slider_w, |ui| {
+                super::pages::slider_track_home(ui, &mut p.bevel_width, (12.0, 64.0, 1.0), Some(12.0), Some(34.0), slider_w, "Lens width");
+            });
+            super::pages::divider(ui);
+            super::pages::setting_row_wide(ui, "Meniscus bend", Some("How sharply the edge curve rolls into the clear center"), slider_w, |ui| {
+                super::pages::slider_track_home(ui, &mut p.bevel_curve, (1.5, 5.0, 0.05), Some(1.5), Some(4.0), slider_w, "Meniscus bend");
+            });
+            super::pages::divider(ui);
             super::pages::setting_row_wide(ui, "Refraction (IOR)", Some("How strongly curved edges bend pixels behind glass"), slider_w, |ui| {
                 super::pages::slider_track_home(ui, &mut p.ior, (1.0, 1.85, 0.01), Some(1.0), Some(1.56), slider_w, "Refraction");
             });

@@ -605,15 +605,15 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         }
         let surface = if frosted {
             let fill = if theme::light() {
-                theme::with_alpha(egui::Color32::from_rgb(248, 248, 252), 0.80)
+                theme::with_alpha(egui::Color32::from_rgb(250, 250, 255), 0.56)
             } else {
-                theme::with_alpha(egui::Color32::from_rgb(12, 11, 18), 0.74)
+                theme::with_alpha(egui::Color32::from_rgb(16, 16, 24), 0.24)
             };
             egui::Frame::new()
                 .fill(fill)
-                .stroke(egui::Stroke::NONE)
+                .stroke(theme::glass_rim_stroke(!theme::light(), false))
                 .corner_radius(egui::CornerRadius::same(palette_radius))
-                .shadow(egui::epaint::Shadow { offset: [0, 18], blur: 56, spread: 0, color: theme::shade(if theme::light() { 0.14 } else { 0.34 }) })
+                .shadow(theme::glass_shadow(6, 30, 0.34))
         } else {
             notes::surface()
         };

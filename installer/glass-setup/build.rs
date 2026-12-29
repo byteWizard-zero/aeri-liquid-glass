@@ -6,8 +6,8 @@ fn main() {
         res.set_icon("../../assets/icon/icon.ico");
         res.set("ProductName", "Aeri Liquid Glass Setup");
         res.set("FileDescription", "Aeri Liquid Glass Installer");
-        res.set("ProductVersion", "10.2.1");
-        res.set("FileVersion", "10.2.1.0");
+        res.set("ProductVersion", "10.3.0");
+        res.set("FileVersion", "10.3.0.0");
         res.set("LegalCopyright", "GPL-3.0-only — byteWizard-zero");
         let _ = res.compile();
     }

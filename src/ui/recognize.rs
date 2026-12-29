@@ -221,7 +221,7 @@ pub(super) fn inline(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.multiply_opacity(fade);
             let (r, _) = ui.allocate_exact_size(SIZE, Sense::hover());
-            let shadow = egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) };
+            let shadow = theme::glass_shadow(4, 22, 0.32);
             ui.painter().add(shadow.as_shape(r, RADIUS));
             let mut out = card(app, ui, r, &v, RADIUS);
             out.hovered = ctx.pointer_hover_pos().is_some_and(|p| r.contains(p));

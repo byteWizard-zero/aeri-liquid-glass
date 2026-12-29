@@ -676,7 +676,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                 .stroke(egui::Stroke::NONE)
                 .corner_radius(ui.visuals().menu_corner_radius)
                 .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
-                .shadow(egui::epaint::Shadow { offset: [0, if theme::light() { 3 } else { 8 }], blur: if theme::light() { 10 } else { 24 }, spread: 0, color: theme::shade(if theme::light() { 0.05 } else { 0.36 }) })
+                .shadow(theme::glass_shadow(4, 22, 0.30))
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -2862,21 +2862,20 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         let radius = egui::CornerRadius::same(28);
         let radius_f = 28.0;
         let frame = if glass {
-            if let Some(look) = theme::effective_glass(crate::preset::active().app.glass.dialog, [9.0, 1.62, 1.05]) {
-                let look = [look[0].min(9.0), look[1].max(1.62), look[2]];
+            if let Some(look) = theme::effective_glass(crate::preset::active().app.glass.dialog, [6.5, 1.72, 1.05]) {
+                let look = [look[0].min(6.5), look[1].max(1.72), look[2]];
                 crate::shader::frost(ui.painter(), sheet, crate::shader::Frost { look, radius: radius_f, opacity: e, fade: 0.0 });
             }
-            // Smoked obsidian crystal tint (zero heavy blur!) so Settings text stays effortless
-            // while colorful album art still glows & refracts through the curved meniscus rim.
-            let alpha = ((if is_dark { 0.72_f32 } else { 0.80_f32 }) * 255.0_f32).round() as u8;
+            // Airy transparent crystal tint so album art & aurora glow cleanly straight through.
+            let alpha = ((if is_dark { 0.24_f32 } else { 0.58_f32 }) * 255.0_f32).round() as u8;
             let fill = if is_dark {
-                Color32::from_rgba_unmultiplied(12, 11, 18, alpha)
+                Color32::from_rgba_unmultiplied(16, 16, 24, alpha)
             } else {
-                Color32::from_rgba_unmultiplied(248, 248, 252, alpha)
+                Color32::from_rgba_unmultiplied(250, 250, 255, alpha)
             };
             frame
                 .fill(fill)
-                .stroke(egui::Stroke::NONE)
+                .stroke(theme::glass_rim_stroke(is_dark, false))
                 .corner_radius(radius)
         } else {
             let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();

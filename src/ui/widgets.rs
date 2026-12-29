@@ -102,12 +102,7 @@ fn glass_tooltip_frame(style: &egui::Style) -> egui::Frame {
         .fill(fill)
         .stroke(egui::Stroke::new(0.65, rim_col))
         .corner_radius(CornerRadius::same(radius))
-        .shadow(egui::epaint::Shadow {
-            offset: [0, if is_dark { 8 } else { 2 }],
-            blur: if is_dark { 24 } else { 10 },
-            spread: 0,
-            color: theme::shade(if is_dark { 0.36 } else { 0.045 }),
-        })
+        .shadow(theme::glass_shadow(3, 18, 0.28))
 }
 
 /// Single-line text truncated with an ellipsis to `width`. Right-to-left text is put in

@@ -874,15 +874,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let frost_rect = ui.max_rect().expand2(vec2(14.0, 14.0)).intersect(screen);
         let radius = 26.0;
         let bg_painter = ui.painter().with_clip_rect(screen);
-        bg_painter.add(
-            egui::epaint::Shadow {
-                offset: [0, 8],
-                blur: 28,
-                spread: 0,
-                color: theme::shade(if theme::light() { 0.14 } else { 0.34 }),
-            }
-            .as_shape(frost_rect, egui::CornerRadius::same(radius as u8)),
-        );
+        bg_painter.add(theme::glass_shadow(4, 24, 0.34).as_shape(frost_rect, egui::CornerRadius::same(radius as u8)));
         crate::shader::frost(
             ui.painter(),
             frost_rect,
@@ -1006,15 +998,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             // Concentric radius: sidebar outer radius 26px minus 10px padding -> 16px (capped to capsule).
             let pill_r = 16.0_f32.min(pill_rect.height() * 0.5);
             let pnt = ui.painter();
-            pnt.add(
-                egui::epaint::Shadow {
-                    offset: [0, 4],
-                    blur: 14,
-                    spread: 0,
-                    color: theme::shade(if theme::light() { 0.10 * pill_vis } else { 0.28 * pill_vis }),
-                }
-                .as_shape(pill_rect, egui::CornerRadius::same(pill_r as u8)),
-            );
+            pnt.add(theme::glass_shadow(2, 14, 0.24 * pill_vis).as_shape(pill_rect, egui::CornerRadius::same(pill_r as u8)));
             crate::shader::frost_droplet(pnt, pill_rect, pill_r, pill_vis * 0.85);
             let body_a = if theme::light() { 0.22 } else { 0.11 } * pill_vis;
             let body_c = if theme::light() {
@@ -1635,15 +1619,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     }
     let paint_floating_pill = |ui: &Ui, rect: Rect, r: f32, tint_extra: f32| {
         let screen = ui.ctx().content_rect();
-        ui.painter().with_clip_rect(screen).add(
-            egui::epaint::Shadow {
-                offset: [0, 4],
-                blur: 16,
-                spread: 0,
-                color: theme::shade(if theme::light() { 0.12 } else { 0.28 }),
-            }
-            .as_shape(rect, egui::CornerRadius::same(r as u8)),
-        );
+        ui.painter().with_clip_rect(screen).add(theme::glass_shadow(2, 16, 0.26).as_shape(rect, egui::CornerRadius::same(r as u8)));
         crate::shader::frost(
             ui.painter(),
             rect,
@@ -2003,7 +1979,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                 .corner_radius(if sl.attached { egui::CornerRadius { nw: 0, ne: 0, sw: drop_r as u8, se: drop_r as u8 } } else { egui::CornerRadius::same(drop_r as u8) })
                 .stroke(if liquid { egui::Stroke::NONE } else if sl.drop_ring > 0.0 { egui::Stroke::new(1.0, theme::glass(sl.drop_ring)) } else if frosted { theme::glass_rim_stroke(!theme::light(), false) } else { egui::Stroke::NONE })
                 .inner_margin(6)
-                .shadow(if frosted { ui.style().visuals.popup_shadow } else { egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: theme::shade(0.5) } })
+                .shadow(if frosted { ui.style().visuals.popup_shadow } else { theme::glass_shadow(4, 24, 0.35) })
                 .show(ui, |ui| {
                     ui.set_width(rect.width() - 12.0);
                     if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
@@ -2387,10 +2363,10 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     // Takes the pointer from the page under it, also between the buttons.
     ui.interact(r, ui.scope_id().with("bar-back"), Sense::click());
     if liquid {
-        widgets::soft_shadow(ui, r.translate(vec2(0.0, 10.0 + 2.0 * bar_lift.max(0.0))), radius, 32.0, if theme::light() { 0.16 } else { 0.40 });
+        ui.painter().add(theme::glass_shadow(4, 24, 0.36).as_shape(r.translate(vec2(0.0, 2.0 + bar_lift.max(0.0))), egui::CornerRadius::same(radius as u8)));
     } else {
         let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([0.0, 24.0, 0.45]);
-        widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa);
+        ui.painter().add(theme::glass_shadow((sy as i8).clamp(0, 6), sb.clamp(6.0, 38.0) as u8, sa).as_shape(r, egui::CornerRadius::same(radius as u8)));
     }
     let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0);
     let flat = flat_bar_color(app);
@@ -4205,7 +4181,7 @@ fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
                 .stroke(if liquid || pick_glass.is_none() { egui::Stroke::NONE } else { theme::glass_rim_stroke(!theme::light(), false) })
                 .corner_radius(radius)
                 .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
-                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.40) })
+                .shadow(theme::glass_shadow(4, 20, 0.30))
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -4301,7 +4277,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                 .stroke(if liquid { egui::Stroke::NONE } else if tl.border[1] > 0.0 { egui::Stroke::new(tl.border[1], theme::glass(tl.border[0])) } else if glass.is_some() { theme::glass_rim_stroke(!theme::light(), false) } else { egui::Stroke::NONE })
                 .corner_radius(radius as u8)
                 .inner_margin(egui::Margin::symmetric(18, 12))
-                .shadow(if glass.is_some() { ui.style().visuals.popup_shadow } else { egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) } })
+                .shadow(if glass.is_some() { ui.style().visuals.popup_shadow } else { theme::glass_shadow(4, 22, 0.32) })
                 .show(ui, |ui| {
                     ui.set_max_width(520.0);
                     let color = crate::preset::colour(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);

@@ -36,7 +36,7 @@ pub const KEYS: &[&str] = &[
     "audio_cache", "audio_cache_gb", "listening_history",
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
-    "anim_speed", "flat_bg", "flat_color", "glass_on", "glass_ior", "glass_thickness", "glass_dispersion", "glass_vibrancy", "glass_specular", "glass_glint", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
+    "anim_speed", "flat_bg", "flat_color", "glass_on", "glass_color_glow", "glass_ior", "glass_thickness", "glass_dispersion", "glass_vibrancy", "glass_specular", "glass_glint", "glass_warp", "glass_bevel_width", "glass_bevel_curve", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
     "high_refresh", "smooth_scroll", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "hide_covers", "time_left", "sidebar_collapsed", "np_art", "np_queue_beside",
     // Lyrics
     "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_offset",
@@ -54,7 +54,7 @@ pub const KEYS: &[&str] = &[
 const NUMBERS: &[&str] = &[
     "volume_step", "video_quality", "crossfade_secs", "balance", "bg_speed", "bg_brightness", "lyric_offset", "lyric_trim_word",
     "lyric_trim_line", "lyric_scale", "lyric_deco_scale", "mini_cover_blur", "mini_cover_opacity", "mini_pill_opacity",
-    "ratings_unlike_hold_ms", "audio_cache_gb", "sing_level", "sing_inst_level", "glass_ior", "glass_thickness", "glass_dispersion", "glass_vibrancy", "glass_specular", "glass_glint",
+    "ratings_unlike_hold_ms", "audio_cache_gb", "sing_level", "sing_inst_level", "glass_ior", "glass_thickness", "glass_dispersion", "glass_vibrancy", "glass_specular", "glass_glint", "glass_warp", "glass_bevel_width", "glass_bevel_curve",
 ];
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[

@@ -348,7 +348,7 @@ pub(super) fn surface() -> egui::Frame {
         .fill(fill)
         .stroke(stroke)
         .corner_radius(egui::CornerRadius::same(24))
-        .shadow(egui::epaint::Shadow { offset: [0, 18], blur: 56, spread: 0, color: theme::shade(if is_dark { 0.34 } else { 0.14 }) })
+        .shadow(theme::glass_shadow(6, 30, 0.36))
 }
 
 fn hline(ui: &mut Ui) {

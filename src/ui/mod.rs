@@ -3105,6 +3105,7 @@ impl eframe::App for App {
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
         crate::shader::set_glass_on(self.glass_on);
+        theme::set_glass_color_glow(theme::glass_color_glow(), self.accent_color());
         // Preserve the user's Liquid Glass Studio sliders & presets; only sync master enable.
         let mut lp = crate::shader::liquid_params();
         if lp.enabled != self.glass_on {
@@ -3402,15 +3403,7 @@ impl eframe::App for App {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     if liquid_layout {
                         let qp = ui.painter().with_clip_rect(screen);
-                        qp.add(
-                            egui::epaint::Shadow {
-                                offset: [0, 8],
-                                blur: 28,
-                                spread: 0,
-                                color: theme::shade(if light { 0.16 } else { 0.36 }),
-                            }
-                            .as_shape(r, egui::CornerRadius::same(26)),
-                        );
+                        qp.add(theme::glass_shadow(4, 24, 0.34).as_shape(r, egui::CornerRadius::same(26)));
                         crate::shader::frost(&qp, r, crate::shader::Frost { look: [3.8, 1.72, 1.05], radius: 26.0, opacity: 1.0, fade: 0.0 });
                         qp.rect_filled(r, 26.0, theme::panel(if light { 0.14 } else { 0.07 }));
                     } else if crate::shader::glass_ready() {
@@ -3449,15 +3442,7 @@ impl eframe::App for App {
                         let qr = ui.max_rect().expand2(egui::vec2(14.0, 16.0));
                         let qp = ui.painter().with_clip_rect(screen);
                         if liquid_layout {
-                            qp.add(
-                                egui::epaint::Shadow {
-                                    offset: [0, 8],
-                                    blur: 28,
-                                    spread: 0,
-                                    color: theme::shade(if light { 0.16 } else { 0.36 }),
-                                }
-                                .as_shape(qr, egui::CornerRadius::same(26)),
-                            );
+                            qp.add(theme::glass_shadow(4, 24, 0.34).as_shape(qr, egui::CornerRadius::same(26)));
                             crate::shader::frost(&qp, qr, crate::shader::Frost { look: [3.8, 1.72, 1.05], radius: 26.0, opacity: 1.0, fade: 0.0 });
                             qp.rect_filled(qr, 26.0, theme::panel(if light { 0.14 } else { 0.07 }));
                         } else if crate::shader::glass_ready() {
@@ -3946,6 +3931,7 @@ impl App {
         storage.set_string("reverb_room", usual.tempo.room.key().to_owned());
         storage.set_string("sing_level", self.sing_level.to_string());
         storage.set_string("sing_inst_level", self.sing_inst_level.to_string());
+        storage.set_string("glass_color_glow", b(theme::glass_color_glow()));
         glass_studio::save(storage);
         storage.set_string("sing_on", b(crate::sing::on()));
         storage.set_string("sing_model", crate::sing::current_model().id.to_owned());

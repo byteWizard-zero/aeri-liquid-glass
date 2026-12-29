@@ -921,7 +921,7 @@ void main() {
     // Strong kube.io ribbed-bezel horizontal ray shift (zero edge foldover).
     vec2 base_shift = (refr_g.xy / max(-refr_g.z, 0.35)) * (eff_thick * 1.15);
     float shift_len = length(base_shift);
-    float max_shift = max(min_dim * 0.56, 2.0);
+    float max_shift = max(min_dim * 0.68, 2.0);
     if (shift_len > max_shift) {
       base_shift *= max_shift / shift_len;
     }
@@ -947,7 +947,7 @@ void main() {
       float is_orb = 1.0 - smoothstep(0.05, 0.35, abs(half_sz.x - half_sz.y) / max(half_sz.x, half_sz.y));
       corner_w = max(rect_corner, max(in_cap, is_orb));
     }
-    float disp_amt = clamp(u_optics.z, 0.0, 0.12) * edge_mask * corner_w;
+    float disp_amt = clamp(u_optics.z, 0.0, 0.18) * edge_mask * corner_w;
 
     // Dreamy kube.io blur curve:
     // - blur = 0.0: 100% pure 0-blur hollow crystal magnification (never reads g.tex[0]).
