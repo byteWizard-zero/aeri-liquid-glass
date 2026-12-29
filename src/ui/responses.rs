@@ -682,6 +682,9 @@ impl App {
             }
             // Smart shuffle's: only the latest one asked for, while the queue is still
             // shuffled with that song playing. Never autoplay's, which adds to the end.
+            Resp::MoodRadio { mood, tracks, ask } => {
+                self.take_mood_radio(mood, tracks, ask);
+            }
             Resp::Radio { seed, mut tracks, smart: true, .. } => {
                 if self.smart_seed.as_ref() == Some(&seed) {
                     self.smart_seed = None;

@@ -57,6 +57,7 @@ mod seek_wheel;
 mod shell;
 mod shuffle;
 mod sing;
+mod smart;
 mod titlebar;
 mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
@@ -1125,6 +1126,7 @@ pub struct App {
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
+    smart: smart::SmartState,
     /// The system-wide media shortcuts.
     hotkeys: hotkeys::State,
     /// Background animation clock: advances only while music plays, so pausing
@@ -1936,6 +1938,7 @@ impl App {
             segment_skipped: None,
             ab_loop: None,
             loop_sought: None,
+            smart: smart::SmartState::default(),
             hotkeys,
             bg_time: 0.0,
             layer_time: 0.0,
@@ -2857,6 +2860,7 @@ impl eframe::App for App {
         }
         self.skip_segments(ctx);
         self.keep_looping(ctx);
+        self.tick_smart(ctx);
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
@@ -3596,6 +3600,8 @@ impl eframe::App for App {
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         sing::studio_overlay(self, &ctx);
+        smart::bookmark_dialog(self, &ctx);
+        smart::smart_mix_dialog(self, &ctx);
         widgets::render_closing_popups(&ctx);
         shell::toast(self, &ctx);
 

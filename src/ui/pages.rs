@@ -2377,7 +2377,10 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
     });
     ui.add_space(12.0);
-    // Downloads are on this computer; the rest is the account's.
+    // Downloads and local Smart Mixes work offline / signed out.
+    if tab == LibTab::Playlists {
+        super::smart::smart_mixes_shelf(app, ui);
+    }
     if !app.logged_in && tab != LibTab::Downloads {
         sign_in_prompt(app, ui);
         return;

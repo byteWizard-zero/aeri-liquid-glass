@@ -2883,6 +2883,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.painter().rect_filled(filled, progress_r, progress_color);
     }
     super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
+    super::smart::paint_bookmarks(app, ui, line, total);
     if let Some(heat) = &heat {
         // Over the page and now playing, as the knob (drawn after it, on top).
         let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
@@ -3503,6 +3504,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if fold < 2 && right_btn(ui, icon::PICTURE_IN_PICTURE, crate::tr!("ui-mini-shortcut"), false).clicked() {
         app.actions.push(Action::Mini(true));
     }
+    if fold < 2 {
+        let pbtn = right_btn(ui, icon::SPARKLES, "Power-User Controls", app.smart.power_open || app.smart.active_mood.is_some());
+        super::smart::power_popover(app, ui, &pbtn);
+    }
     if fold < 6 && right_btn(ui, icon::LIST_MUSIC, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-queue"), key = "Q"), app.queue_shown()).clicked() {
         app.toggle_queue();
     }
@@ -3720,7 +3725,7 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
 /// `song_left_fold`): now playing, the mini player, the queue, lyrics and where it plays,
 /// 40 apart. Volume and speed aside.
 fn bar_right_buttons(fold: usize) -> f32 {
-    (5 - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
+    (5 - fold.min(3) - usize::from(fold >= 6) + usize::from(fold < 2)) as f32 * 40.0
 }
 
 /// One of the player bar's transport buttons, `dx` off its middle `center` with its icon
@@ -4038,6 +4043,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     if app.jam.is_host() {
         super::jam::order_row(app, ui, q.side_pad);
     }
+    super::smart::mood_bar(app, ui, q.side_pad, salt);
     radio_chips(app, ui, q.side_pad, salt);
     ui.add_space(6.0);
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));

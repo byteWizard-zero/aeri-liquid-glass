@@ -181,31 +181,88 @@ pub(super) fn loop_menu(app: &mut App, ui: &Ui, resp: &Response, line: Rect, tot
         if looping && widgets::menu_action(ui, Some(icon::X), crate::tr!("ui-loop-stop")) {
             app.actions.push(Action::LoopClear);
         }
+        widgets::menu_divider(ui);
+        if widgets::menu_action(ui, Some(icon::PIN), "Bookmark moment…")
+            && let Some(id) = app.playing_id().map(str::to_owned)
+        {
+            app.smart.bookmark_draft = Some((id, t as f64, "Best part".to_owned(), 0));
+        }
     });
 }
 
-/// The loop's stretch on a seek bar's `line`: lit along it in `mark`, with a tick at each
-/// end it has. The ticks have a dark edge, to show on a played part filled in `mark` too.
+/// The loop's stretch on a seek bar's `line`: lit along it in `mark`, with a glowing
+/// draggable Liquid Glass pill handle at each end it has.
 /// While it loops, the part played before its start (at `pos`) is dimmed: not the loop's.
-pub(super) fn paint_loop(app: &App, ui: &Ui, line: Rect, total: f32, pos: f32, radius: f32, mark: Color32) {
-    let Some(l) = app.ab_loop().filter(|_| total > 0.0) else { return };
+pub(super) fn paint_loop(app: &mut App, ui: &Ui, line: Rect, total: f32, pos: f32, radius: f32, mark: Color32) {
+    let Some(l) = app.ab_loop().filter(|_| total > 0.0).cloned() else { return };
     let x = |s: f64| line.left() + line.width() * (s as f32 / total).clamp(0.0, 1.0);
-    let tick = |at: f32| {
-        let r = Rect::from_center_size(pos2(at, line.center().y), vec2(2.0, line.height() + 8.0));
-        ui.painter().rect_filled(r, 1.0, theme::with_alpha(mark, 0.9));
-        ui.painter().rect_stroke(r, 1.0, egui::Stroke::new(1.0, theme::shade(0.35)), egui::StrokeKind::Outside);
+    let accent = app.accent_color();
+    let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("ab-handles")));
+    let can_drag = !app.jam.guest() && !app.phone_plays();
+
+    let mut new_end = None;
+
+    let draw_handle = |label: &str, secs: f64, is_start: bool| -> Option<f32> {
+        let hx = x(secs);
+        let r = Rect::from_center_size(pos2(hx, line.center().y), vec2(2.5, line.height() + 10.0));
+        over.rect_filled(r, 1.25, theme::with_alpha(mark, 0.94));
+        over.rect_stroke(r, 1.25, egui::Stroke::new(1.0, theme::shade(0.28)), egui::StrokeKind::Outside);
+
+        let pill_r = Rect::from_center_size(pos2(hx, line.bottom() + 11.0), vec2(16.0, 14.0));
+        let mut out = None;
+        let hovered_or_dragged = if can_drag {
+            let resp = ui.interact(pill_r.expand(3.0), ui.scope_id().with(("ab-handle", label, &l.id)), egui::Sense::click_and_drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if resp.dragged_by(egui::PointerButton::Primary)
+                && let Some(ptr) = resp.interact_pointer_pos()
+            {
+                let t = ((ptr.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
+                out = Some(t);
+            }
+            let tip = if is_start {
+                format!("Loop A: {} (drag to adjust)", super::smart::fmt_mmss(secs))
+            } else {
+                let len = (secs - l.start).max(0.0);
+                format!("Loop B: {} · {:.0}s loop (drag to adjust)", super::smart::fmt_mmss(secs), len)
+            };
+            let _ = resp.clone().on_hover_text(tip);
+            resp.hovered() || resp.dragged()
+        } else {
+            false
+        };
+        let fill = if hovered_or_dragged { accent } else { theme::with_alpha(accent, 0.85) };
+        over.rect_filled(pill_r, 5.0, fill);
+        over.rect_stroke(pill_r, 5.0, egui::Stroke::new(0.85, Color32::from_white_alpha(190)), egui::StrokeKind::Inside);
+        over.text(pill_r.center(), egui::Align2::CENTER_CENTER, label, theme::bold(9.0), theme::on_fill(accent));
+        out
     };
+
     // Looping: to the end it goes back from, kept clear of a crossfade.
     if let Some((_, end)) = app.ab_stretch() {
         let before = Rect::from_min_max(line.min, pos2(x(l.start).min(x(pos as f64)), line.bottom()));
         if before.width() > 0.0 {
-            ui.painter().rect_filled(before, radius, theme::shade(0.55));
+            ui.painter().rect_filled(before, radius, theme::shade(0.45));
         }
         let band = Rect::from_min_max(pos2(x(l.start), line.top()), pos2(x(end), line.bottom()));
-        ui.painter().rect_filled(band, radius, theme::with_alpha(mark, 0.35));
-        tick(x(end));
+        ui.painter().rect_filled(band, radius, theme::with_alpha(accent, 0.42));
+        new_end = draw_handle("B", end, false);
     }
-    tick(x(l.start));
+    let new_start = draw_handle("A", l.start, true);
+
+    if let Some(t) = new_start
+        && let Some(slot) = app.ab_loop.as_mut().filter(|s| s.id == l.id)
+    {
+        let max_a = slot.end.map_or(total as f64, |e| (e - MIN_LEN).max(0.0));
+        slot.start = (t as f64).clamp(0.0, max_a);
+    }
+    if let Some(t) = new_end {
+        let latest = app.loop_latest().unwrap_or(total as f64);
+        if let Some(slot) = app.ab_loop.as_mut().filter(|s| s.id == l.id) {
+            let min_b = slot.start + MIN_LEN;
+            let max_b = latest.max(min_b);
+            slot.end = Some((t as f64).clamp(min_b, max_b));
+        }
+    }
 }
 
 #[cfg(test)]
