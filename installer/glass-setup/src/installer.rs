@@ -11,7 +11,7 @@ use std::sync::mpsc::Sender;
 use std::os::windows::process::CommandExt;
 
 pub const APP_NAME: &str = "Aeri Liquid Glass";
-pub const APP_VERSION: &str = "10.1.1";
+pub const APP_VERSION: &str = "10.2.0";
 pub const EXE_NAME: &str = "Aeri-Liquid-Glass.exe";
 pub const UNINSTALL_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Aeri-Liquid-Glass";
 const MAGIC: &[u8; 8] = b"AERIGLAS";

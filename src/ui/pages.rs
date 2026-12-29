@@ -4587,6 +4587,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.dim_bright, tr!("settings-dim-bright-covers"));
         });
     });
+    super::glass_studio::section(app, ui);
     settings_section(ui, tr!("settings-section-motion"), None, None, |ui| {
         setting_row(ui, tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), |ui| {
             anim_speed_stepper(ui, &mut app.anim_speed);

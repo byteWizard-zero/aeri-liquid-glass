@@ -2404,6 +2404,11 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     if let Some(g) = glass {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
     }
+    if app.visualizer && app.playing() && !on_phone(app) {
+        let bars = app.audio.status.spectrum();
+        super::glass_studio::paint_dock_glass_ribbon(ui.painter(), r, radius, &bars, app.accent_color(), !theme::light());
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    }
     // Pure optical crystal Liquid Glass capsule with clean smoked `0.24` dark tint (and ultra-clear
     // `0.14` over Now Playing so the ambient aurora glows smoothly through without looking muddy!).
     let fill = if liquid && flat.is_none() {
@@ -3174,6 +3179,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
             super::cover_fade::show(ui, "bar", t, |ui, t| widgets::paint_song_cover_shown(ui, art, t, thumb_r, px));
         }
+        super::glass_studio::record_dock_cover(ui.ctx(), art, thumb_r);
         if ah > 0.0 {
             ui.painter().rect_filled(art, thumb_r, theme::shade(0.45 * ah));
             icon_at(ui, art.center(), if np_open { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 22.0, theme::with_alpha(Color32::WHITE, ah));

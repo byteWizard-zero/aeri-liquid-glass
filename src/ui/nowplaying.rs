@@ -1628,6 +1628,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             p.circle_filled(art.center(), side * 0.022, Color32::from_rgb(10, 10, 12));
         }
     } else {
+        super::glass_studio::record_hero_cover(ui.ctx(), art, radius);
+        if app.visualizer && app.playing() && app.shown_video().is_none() && !super::shell::on_phone(app) {
+            let bars = app.audio.status.spectrum();
+            super::glass_studio::paint_hero_cover_halo(ui.painter(), art, radius, round, &bars, app.accent_color());
+        }
         super::cover_fade::show(ui, "np", track, |ui, t| if top_only { widgets::paint_cover_corners(ui, art, t, cr, px) } else { widgets::paint_song_cover_shown(ui, art, t, radius, px) });
         // The animated cover over the still one, faded in once it's moving. Sized to the
         // cover as drawn: `px` is the biggest it may glide to, which can be twice that.

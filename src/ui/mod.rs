@@ -22,6 +22,7 @@ mod dev;
 mod dialogs;
 mod edge_fade;
 mod find;
+mod glass_studio;
 mod hidden;
 mod history_pages;
 mod hotkeys;
@@ -1469,7 +1470,6 @@ impl App {
         let running = !self.window_hidden
             && !self.mini.busy()
             && self.playing()
-            && self.np_open
             && self.current().is_some()
             && self.visualizer
             && !self.phone_plays()
@@ -2131,6 +2131,7 @@ impl App {
         // Sing as it was left; its worker only starts with the first song that needs it.
         crate::sing::set_level(app.sing_level as f32 / 100.0);
         crate::sing::set_inst_level(app.sing_inst_level as f32 / 100.0);
+        glass_studio::load(get);
         if let Some(m) = &sing_model {
             crate::sing::set_model(m);
         }
@@ -3613,6 +3614,7 @@ impl eframe::App for App {
             }
         }
         theme::set_mode(&ctx, bar_light);
+        glass_studio::paint_flying_cover(self, &ctx, np);
         self.draw_dialog(&ctx);
         recap::overlays(self, &ctx);
         self.draw_move_downloads(&ctx, frame);
@@ -3958,6 +3960,7 @@ impl App {
         storage.set_string("reverb_room", usual.tempo.room.key().to_owned());
         storage.set_string("sing_level", self.sing_level.to_string());
         storage.set_string("sing_inst_level", self.sing_inst_level.to_string());
+        glass_studio::save(storage);
         storage.set_string("sing_on", b(crate::sing::on()));
         storage.set_string("sing_model", crate::sing::current_model().id.to_owned());
         storage.set_string("show_roman", b(self.show_roman));

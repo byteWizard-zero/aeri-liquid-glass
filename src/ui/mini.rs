@@ -113,6 +113,19 @@ static SHAPE: std::sync::Mutex<Option<(f32, Vec2, Vec2)>> = std::sync::Mutex::ne
 /// kept on top, so the window takes itself back then; only the user's own minimize counts.
 static ON_TOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// When true while in mini mode on Windows, `WM_NCHITTEST` returns `HTTRANSPARENT` so
+/// mouse clicks pass through the floating lyrics bar to apps/games underneath.
+#[cfg(windows)]
+static CLICK_THROUGH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Enable or disable click-through ghost mode for the mini player (Windows only).
+pub fn set_click_through(on: bool) {
+    #[cfg(windows)]
+    CLICK_THROUGH.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
 /// Keep the window above others or not, and say so to the window's own handling.
 fn set_level(ctx: &egui::Context, on_top: bool) {
     ON_TOP.store(on_top, std::sync::atomic::Ordering::Relaxed);
@@ -186,6 +199,9 @@ mod shape {
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
         let on_top = super::ON_TOP.load(Ordering::Relaxed);
         match msg {
+            windows::Win32::UI::WindowsAndMessaging::WM_NCHITTEST if super::CLICK_THROUGH.load(Ordering::Relaxed) => {
+                return LRESULT(windows::Win32::UI::WindowsAndMessaging::HTTRANSPARENT as isize);
+            }
             WM_ENTERSIZEMOVE => super::MOVING.store(true, Ordering::Relaxed),
             WM_EXITSIZEMOVE => super::MOVING.store(false, Ordering::Relaxed),
             WM_SYSCOMMAND if wparam.0 as u32 & 0xFFF0 == SC_MINIMIZE => ASKED.store(true, Ordering::Relaxed),
@@ -1116,6 +1132,8 @@ impl Mini {
             self.full_on_top = false;
             return;
         }
+        // Leaving mini mode always restores normal mouse clicks so nobody can get locked out.
+        set_click_through(false);
         // X11 window managers forget it for a hidden window: put there again once it's back.
         if in_tray {
             self.full_on_top &= !on_top;
@@ -2753,6 +2771,17 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
         {
             app.actions.push(Action::Mini(false));
             app.actions.push(Action::Open(crate::model::Target::Artist(id)));
+        }
+        #[cfg(windows)]
+        {
+            widgets::menu_divider(ui);
+            let ct = CLICK_THROUGH.load(std::sync::atomic::Ordering::Relaxed);
+            if widgets::menu_action(ui, Some(if ct { icon::PIN } else { icon::PIN_OFF }), if ct { "Disable click-through" } else { "Click-through (ghost mode)" }) {
+                set_click_through(!ct);
+                if !ct {
+                    app.toast("Click-through ON — press Ctrl+M to return to full window");
+                }
+            }
         }
     });
     // Its icons close the menu as they're clicked: open again, as the list.
