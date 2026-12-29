@@ -58,6 +58,7 @@ mod shell;
 mod shuffle;
 mod sing;
 mod smart;
+mod spatial;
 mod titlebar;
 mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
@@ -1127,6 +1128,7 @@ pub struct App {
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
     smart: smart::SmartState,
+    spatial_open: bool,
     /// The system-wide media shortcuts.
     hotkeys: hotkeys::State,
     /// Background animation clock: advances only while music plays, so pausing
@@ -1939,6 +1941,7 @@ impl App {
             ab_loop: None,
             loop_sought: None,
             smart: smart::SmartState::default(),
+            spatial_open: false,
             hotkeys,
             bg_time: 0.0,
             layer_time: 0.0,
@@ -3602,6 +3605,7 @@ impl eframe::App for App {
         sing::studio_overlay(self, &ctx);
         smart::bookmark_dialog(self, &ctx);
         smart::smart_mix_dialog(self, &ctx);
+        spatial::studio_dialog(self, &ctx);
         widgets::render_closing_popups(&ctx);
         shell::toast(self, &ctx);
 

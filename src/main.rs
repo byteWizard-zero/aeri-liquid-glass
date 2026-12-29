@@ -72,6 +72,7 @@ mod recognize;
 mod remote;
 mod shader;
 mod sing;
+mod spatial;
 mod sources;
 mod sponsorblock;
 mod stream;
@@ -121,6 +122,7 @@ fn main() -> eframe::Result {
     }
     // Sing's worker (a copy of the app, started by Sing): it never returns.
     sing::worker::run_if_asked();
+    spatial::worker::run_if_asked();
     // The updater's helper, run from its copy in the updates folder.
     if update::apply_main() {
         return Ok(());

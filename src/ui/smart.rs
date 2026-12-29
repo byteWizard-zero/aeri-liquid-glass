@@ -739,16 +739,20 @@ pub(super) fn power_popover(app: &mut App, _ui: &mut Ui, anchor: &egui::Response
 
         widgets::menu_divider(ui);
 
-        // 3. Bookmark current moment
+        // 3. Bookmark current moment + 6-Stem 3D Spatial Studio
         ui.horizontal(|ui| {
             ui.add_enabled_ui(has_song, |ui| {
-                if widgets::pill(ui, "Pin this moment", Some(icon::PIN), false).clicked()
+                if widgets::pill(ui, "Pin moment", Some(icon::PIN), false).clicked()
                     && let Some(id) = app.playing_id().map(str::to_owned)
                 {
                     app.smart.bookmark_draft = Some((id, pos as f64, "Best part".to_owned(), 0));
                     app.smart.power_open = false;
                 }
             });
+            if widgets::pill(ui, "3D Spatial", Some(icon::SPARKLES), crate::spatial::on()).clicked() {
+                app.spatial_open = true;
+                app.smart.power_open = false;
+            }
         });
 
         widgets::menu_divider(ui);

@@ -33,7 +33,7 @@ pub enum AudioCmd {
     /// A decoder started mid-song (`at` > 0) is the seekable kind.
     Start { generation: u64, decoder: TrackDecoder, shared: Arc<Shared>, at: Duration },
     /// Queue the next song's pre-warmed `Tempo` source directly behind `after` for gapless playback.
-    QueueNext { after: u64, generation: u64, tempo: Box<tempo::Tempo<crate::sing::Sing<TrackDecoder>>>, song_ms: Arc<AtomicU64>, shared: Arc<Shared>, fallback_duration_ms: u64 },
+    QueueNext { after: u64, generation: u64, tempo: Box<tempo::Tempo<crate::sing::Sing<crate::spatial::Spatial<TrackDecoder>>>>, song_ms: Arc<AtomicU64>, shared: Arc<Shared>, fallback_duration_ms: u64 },
     /// Drop any queued gapless next track that hasn't started yet (queue/settings changed).
     ClearNext,
     /// Internal: the queued gapless track `generation` just started pulling samples.
@@ -2488,7 +2488,8 @@ fn run(
                 position_start = at + lead;
                 // The decoder's own rate, before the device's resampling.
                 let rate = rodio::Source::sample_rate(&decoder).get();
-                // Sing: started on the song's vocals from where it opened, the skipped lead included.
+                // 6-stem Spatial Studio + Sing: both zero-cost passthrough when disabled.
+                let decoder = crate::spatial::Spatial::new(decoder, Some(s.clone()), at, lead);
                 let decoder = crate::sing::Sing::new(decoder, Some(s.clone()), at, lead);
                 player.append(Meter::new(tempo::Tempo::new(decoder, speed.clone(), position_start, song_ms.clone()), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 player.play();
@@ -2624,6 +2625,7 @@ fn run(
                 }
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
+                let decoder = crate::spatial::Spatial::new(decoder, shared.clone(), at, Duration::ZERO);
                 let song = tempo::Tempo::new(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), speed.clone(), at, song_ms.clone());
                 if casting {
                     output.flush();

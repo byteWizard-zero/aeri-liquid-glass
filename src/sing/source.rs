@@ -96,6 +96,9 @@ impl Ctl {
         self.on.load(Ordering::Relaxed)
     }
     pub fn set_on(&self, on: bool) {
+        if on {
+            crate::spatial::set_on(false);
+        }
         if self.on.swap(on, Ordering::Relaxed) != on {
             self.era.fetch_add(1, Ordering::Relaxed);
         }

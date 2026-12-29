@@ -36,7 +36,7 @@ pub struct Better {
 type Taken = Box<dyn FnOnce(&Arc<Shared>) + Send>;
 
 /// The new decoder, ready for the mixer.
-pub(super) type Song = Box<tempo::Tempo<crate::sing::Sing<TrackDecoder>>>;
+pub(super) type Song = Box<tempo::Tempo<crate::sing::Sing<crate::spatial::Spatial<TrackDecoder>>>>;
 
 /// How far ahead of the song the new decoder is placed: the time there is to fill the
 /// memory past it. Doubled each time that wasn't enough.
@@ -354,6 +354,7 @@ fn prepare(job: Job) -> Prepared {
             None => stream::decoder(shared.clone(), true).map_err(|e| e.to_string()).and_then(|mut d| {
                 rodio::Source::try_seek(&mut d, there).map_err(|e| e.to_string())?;
                 let ms = Arc::new(AtomicU64::new(0));
+                let d = crate::spatial::Spatial::new(d, Some(shared.clone()), there, Duration::ZERO);
                 let sing = crate::sing::Sing::new(d, Some(shared.clone()), there, Duration::ZERO);
                 Ok((Box::new(tempo::Tempo::new(sing, speed.clone(), there, ms.clone())), ms))
             }),
