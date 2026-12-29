@@ -436,6 +436,31 @@ impl Shared {
         self.length.get().copied().unwrap_or(self.duration_ms)
     }
 
+    /// Content-based cache key for 6-stem Spatial Audio disk caching.
+    /// Stable across seeks, repeats, and restarts; `None` for live streams or before block 0 loads.
+    pub fn spatial_key(&self) -> Option<String> {
+        if self.live.is_some() {
+            return None;
+        }
+        use sha2::{Digest, Sha256};
+        let guard = self.inner.lock().ok()?;
+        let head = guard.blocks.first()?.as_ref()?;
+        let take = head.len().min(16 * 1024);
+        let mut h = Sha256::new();
+        h.update(self.total.to_le_bytes());
+        h.update(self.duration_ms.to_le_bytes());
+        h.update([u8::from(self.opus)]);
+        h.update(&head[..take]);
+        let digest = h.finalize();
+        let mut hex = String::with_capacity(18);
+        hex.push_str("s_");
+        for b in &digest[..8] {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        Some(hex)
+    }
+
     /// Says what the file's start shows it to be, once: a podcast's file, which was taken
     /// for what its address ends in before any of it was read.
     fn saw(&self, codec: crate::quality::Codec) {

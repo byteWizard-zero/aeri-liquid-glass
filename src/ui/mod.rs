@@ -2864,6 +2864,9 @@ impl eframe::App for App {
         self.skip_segments(ctx);
         self.keep_looping(ctx);
         self.tick_smart(ctx);
+        if let Some(msg) = crate::spatial::cache::take_notice() {
+            self.toast(msg);
+        }
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;

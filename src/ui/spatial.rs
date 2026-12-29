@@ -143,6 +143,8 @@ pub(super) fn studio_dialog(app: &mut App, ctx: &egui::Context) {
                             }
                         });
                     });
+                    ui.add_space(10.0);
+                    cache_bar(ui, app.accent_color());
                 });
         });
 
@@ -186,6 +188,10 @@ fn status_banner(ui: &mut Ui, ctx: &StatusCtx<'_>) {
         EngineState::Off => ("Ready — enable 3D while a song plays to separate all 6 stems locally".to_owned(), theme::text_dim()),
         EngineState::Loading => ("Loading 6-stem HTDemucs engine on CPU (4 threads)…".to_owned(), Color32::from_rgb(255, 204, 80)),
         EngineState::Buffering => ("Separating first 7.8 s chunk (dry stereo playing meanwhile)…".to_owned(), Color32::from_rgb(90, 200, 250)),
+        EngineState::Cached => (
+            "Cached 6-Stem 3D · 0% CPU (instant seek & repeat)".to_owned(),
+            Color32::from_rgb(82, 232, 168),
+        ),
         EngineState::Live => {
             let rtf = spatial::rtf();
             let s = if rtf > 0.1 {
@@ -203,9 +209,51 @@ fn status_banner(ui: &mut Ui, ctx: &StatusCtx<'_>) {
     };
     ui.horizontal(|ui| {
         let (dr, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-        ui.painter().circle_filled(dr.center(), 4.2, if st == EngineState::Live { dot } else { theme::lerp_color(dot, accent, 0.1) });
+        ui.painter().circle_filled(dr.center(), 4.2, if matches!(st, EngineState::Live | EngineState::Cached) { dot } else { theme::lerp_color(dot, accent, 0.1) });
         ui.label(RichText::new(text).font(theme::semibold(11.5)).color(dot));
     });
+}
+
+fn cache_bar(ui: &mut Ui, accent: Color32) {
+    let cs = spatial::cache::stats();
+    let cur_limit = spatial::cache::limit_mb();
+    let frac = if cs.limit_bytes > 0 { (cs.used_bytes as f32 / cs.limit_bytes as f32).clamp(0.0, 1.0) } else { 0.0 };
+
+    ui.separator();
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "Cache: {} / {} · {} song{}",
+                spatial::cache::fmt_bytes(cs.used_bytes),
+                spatial::cache::fmt_bytes(cs.limit_bytes),
+                cs.songs,
+                if cs.songs == 1 { "" } else { "s" }
+            ))
+            .font(theme::semibold(11.5))
+            .color(if frac > 0.90 { Color32::from_rgb(255, 198, 78) } else { theme::text_dim() }),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if widgets::chip(ui, "Clear", false).clicked() {
+                spatial::cache::clear_all();
+            }
+            for &mb in spatial::cache::LIMIT_PRESETS_MB.iter().rev() {
+                let lbl = if mb >= 1024 { format!("{} GB", mb / 1024) } else { format!("{mb} MB") };
+                if widgets::chip(ui, &lbl, cur_limit == mb).clicked() {
+                    spatial::cache::set_limit_mb(mb);
+                }
+            }
+        });
+    });
+    let bar_h = 4.0;
+    let (br, _) = ui.allocate_exact_size(vec2(ui.available_width(), bar_h), Sense::hover());
+    ui.painter().rect_filled(br, 2.0, theme::glass(0.14));
+    let fill_c = if frac > 0.90 { Color32::from_rgb(255, 160, 72) } else { accent };
+    ui.painter().rect_filled(
+        Rect::from_min_size(br.min, vec2(br.width() * frac, bar_h)),
+        2.0,
+        fill_c,
+    );
 }
 
 /// Interactive circular **3D Soundstage Orbit Pad** — drag any of the 6 colored stem orbs around your head.

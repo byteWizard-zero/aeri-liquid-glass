@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, bounded};
 
 use super::dsp::{SpatialMixer, resample_linear, snapshot_targets};
-use super::{CTL, EngineState, MODEL_RATE, NUM_STEMS, SEG_FRAMES, STRIDE_FRAMES, model_path, ready, runtime_dir, worker};
+use super::{CTL, EngineState, MODEL_RATE, NUM_STEMS, SEG_FRAMES, STRIDE_FRAMES, cache, model_path, ready, runtime_dir, worker};
 use crate::stream::Shared;
 
 /// Frames processed per control refresh on the audio thread.
@@ -194,7 +194,10 @@ impl<S: rodio::Source> Spatial<S> {
                 continue;
             }
             self.cur = Some(next);
-            CTL.state.store(EngineState::Live as u8, Ordering::Relaxed);
+            let st = CTL.state.load(Ordering::Relaxed);
+            if st != EngineState::Cached as u8 {
+                CTL.state.store(EngineState::Live as u8, Ordering::Relaxed);
+            }
             break;
         }
     }
@@ -371,8 +374,9 @@ fn feed_loop(
     tx: Sender<StemBlock>,
 ) {
     let dead = || cancel.load(Ordering::Relaxed) || !super::on() || CTL.era.load(Ordering::Relaxed) != era;
+    let song_key = shared.spatial_key();
 
-    let mut dec = match crate::stream::decoder(shared, true) {
+    let mut dec = match crate::stream::decoder(shared.clone(), true) {
         Ok(d) => d,
         Err(e) => {
             CTL.set_error(format!("decoder: {e}"));
@@ -396,22 +400,17 @@ fn feed_loop(
         skip -= 1;
     }
 
-    let mut proc = match WorkerProc::spawn() {
-        Ok(p) => p,
-        Err(e) => {
-            log::warn!("spatial worker spawn failed: {e:#}");
-            CTL.set_error(format!("engine: {e}"));
-            return;
-        }
-    };
-    if dead() {
-        return;
-    }
-    CTL.state.store(EngineState::Buffering as u8, Ordering::Relaxed);
-
     let seg_song = ((SEG_FRAMES as f64) * (song_rate as f64 / MODEL_RATE as f64)).round() as usize;
     let stride_song = ((STRIDE_FRAMES as f64) * (song_rate as f64 / MODEL_RATE as f64)).round() as usize;
     let overlap_song = seg_song.saturating_sub(stride_song);
+
+    // Absolute song-relative frame index so cache chunks match across seeks & repeats!
+    let base_abs_frame = (base.as_secs_f64() * song_rate as f64).round() as u64 + start_frame;
+    let mut abs_frame = base_abs_frame;
+    let mut song_key = song_key.or_else(|| shared.spatial_key());
+
+    // Lazy-spawn the worker ONLY when we actually hit a cache miss!
+    let mut proc: Option<WorkerProc> = None;
 
     // Sliding dry song-rate stereo buffers (L and R).
     let mut buf_l: Vec<f32> = Vec::with_capacity(seg_song);
@@ -423,7 +422,68 @@ fn feed_loop(
         if dead() {
             return;
         }
-        // Top up buf_l/buf_r to seg_song frames.
+        if song_key.is_none() {
+            song_key = shared.spatial_key();
+        }
+        let chunk_idx = (abs_frame / stride_song.max(1) as u64) as u32;
+        let chunk_origin = chunk_idx as u64 * stride_song as u64;
+        let trim = abs_frame.saturating_sub(chunk_origin) as usize;
+
+        // 1) Try instant zero-CPU disk cache hit first (exact sample-trimmed on mid-chunk seek)!
+        if let Some(key) = song_key.as_deref()
+            && let Some(mut cached) = cache::load_chunk(key, chunk_idx, song_rate, cursor)
+            && trim < cached.frames
+        {
+            if trim > 0 {
+                cached.frames -= trim;
+                cached.mix.drain(..trim * 2);
+                for stem in &mut cached.stems {
+                    stem.drain(..trim * 2);
+                }
+            }
+            let frames = cached.frames;
+            CTL.state.store(EngineState::Cached as u8, Ordering::Relaxed);
+            // Advance decoder past this cached chunk so a later miss starts cleanly.
+            let mut to_skip = frames * 2;
+            let already = buf_l.len().min(frames);
+            if already > 0 {
+                buf_l.drain(..already);
+                buf_r.drain(..already);
+                to_skip = (frames - already) * 2;
+            }
+            let mut eof = false;
+            while to_skip > 0 {
+                if dead() {
+                    return;
+                }
+                if dec.next().is_none() {
+                    eof = true;
+                    break;
+                }
+                to_skip -= 1;
+            }
+            cursor += frames as u64;
+            abs_frame += frames as u64;
+            prev_tail = None;
+
+            let mut pending = cached;
+            loop {
+                if dead() {
+                    return;
+                }
+                match tx.send_timeout(pending, Duration::from_millis(80)) {
+                    Ok(()) => break,
+                    Err(crossbeam_channel::SendTimeoutError::Timeout(b)) => pending = b,
+                    Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => return,
+                }
+            }
+            if eof {
+                return;
+            }
+            continue;
+        }
+
+        // 2) Cache miss -> top up buf_l/buf_r to seg_song frames.
         let mut eof = false;
         while buf_l.len() < seg_song {
             if dead() {
@@ -445,6 +505,24 @@ fn feed_loop(
             return;
         }
 
+        // Lazy-spawn the worker process only once we genuinely need separation.
+        if proc.is_none() {
+            CTL.state.store(EngineState::Loading as u8, Ordering::Relaxed);
+            match WorkerProc::spawn() {
+                Ok(p) => proc = Some(p),
+                Err(e) => {
+                    log::warn!("spatial worker spawn failed: {e:#}");
+                    CTL.set_error(format!("engine: {e}"));
+                    return;
+                }
+            }
+            if dead() {
+                return;
+            }
+            CTL.state.store(EngineState::Buffering as u8, Ordering::Relaxed);
+        }
+        let worker_proc = proc.as_mut().unwrap();
+
         // Pad short tail segment to full SEG_FRAMES for the fixed-shape model.
         let mut in_l = resample_linear(&buf_l, song_rate, MODEL_RATE, ((valid_song as f64) * (MODEL_RATE as f64 / song_rate as f64)).round() as usize);
         let mut in_r = resample_linear(&buf_r, song_rate, MODEL_RATE, in_l.len());
@@ -456,13 +534,13 @@ fn feed_loop(
         mix_planar.extend_from_slice(&in_r);
 
         let t0 = Instant::now();
-        if let Err(e) = worker::write_request(&mut proc.stdin, &mix_planar) {
+        if let Err(e) = worker::write_request(&mut worker_proc.stdin, &mix_planar) {
             if !dead() {
                 CTL.set_error(format!("worker write: {e}"));
             }
             return;
         }
-        let raw_stems = match worker::read_stems(&mut proc.stdout) {
+        let raw_stems = match worker::read_stems(&mut worker_proc.stdout) {
             Ok(s) => s,
             Err(e) => {
                 if !dead() {
@@ -479,6 +557,7 @@ fn feed_loop(
         if dead() {
             return;
         }
+        CTL.state.store(EngineState::Live as u8, Ordering::Relaxed);
 
         // Resample each of the 6 stems back to song_rate (`valid_song` frames).
         let emit_frames = if eof { valid_song } else { stride_song.min(valid_song) };
@@ -493,7 +572,6 @@ fn feed_loop(
             let sl = resample_linear(&raw_stems[base_m..base_m + used_m], MODEL_RATE, song_rate, valid_song);
             let sr = resample_linear(&raw_stems[base_m + SEG_FRAMES..base_m + SEG_FRAMES + used_m], MODEL_RATE, song_rate, valid_song);
 
-            // Emit stride with linear crossfade over the overlap from previous chunk tail.
             for f in 0..emit_frames {
                 let (mut l, mut r) = (sl[f], sr[f]);
                 if let Some(prev) = &prev_tail
@@ -523,7 +601,15 @@ fn feed_loop(
         }
 
         let block = StemBlock { start: cursor, frames: emit_frames, mix: mix_interleaved, stems: stems_interleaved };
+        // Persist canonically-aligned chunks (trim == 0) for exact instant seek & repeat!
+        if trim == 0
+            && let Some(key) = song_key.as_deref()
+        {
+            cache::store_chunk(key, chunk_idx, song_rate, &block);
+        }
+
         cursor += emit_frames as u64;
+        abs_frame += emit_frames as u64;
         prev_tail = if eof { None } else { Some(new_tail) };
 
         if !eof {
@@ -531,7 +617,6 @@ fn feed_loop(
             buf_r.drain(..emit_frames.min(buf_r.len()));
         }
 
-        // Send block, checking cancel periodically while back-pressured.
         let mut pending = block;
         loop {
             if dead() {

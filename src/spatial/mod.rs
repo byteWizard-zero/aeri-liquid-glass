@@ -5,6 +5,7 @@
 //! ~1.9× realtime on Iris Xe laptops with 0% GPU contention), then positions each stem as a
 //! true **3D binaural (HRTF-style) audio object** around the listener's head.
 
+pub mod cache;
 pub mod dsp;
 pub mod source;
 pub mod worker;
@@ -55,6 +56,7 @@ pub enum EngineState {
     Live = 3,
     OutOfStep = 4,
     Error = 5,
+    Cached = 6,
 }
 
 impl EngineState {
@@ -65,6 +67,7 @@ impl EngineState {
             3 => Self::Live,
             4 => Self::OutOfStep,
             5 => Self::Error,
+            6 => Self::Cached,
             _ => Self::Off,
         }
     }
