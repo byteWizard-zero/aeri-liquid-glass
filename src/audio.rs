@@ -1373,7 +1373,10 @@ const SLEEP_RISE: Duration = Duration::from_millis(300);
 
 /// How long a song keeps playing at full volume for the next one to load before it
 /// fades out anyway.
-const HANDOFF_WAIT: Duration = Duration::from_secs(3);
+const HANDOFF_WAIT: Duration = Duration::from_secs(12);
+/// Smooth fallback crossfade when switching songs with the Crossfade slider set to 0 s,
+/// so the previous song never cuts out abruptly while the new track loads.
+const SEAMLESS_SWITCH_MS: u32 = 900;
 
 /// The players' share of the volume: the slider's, or nothing (full) while an AirPlay
 /// speaker plays, the slider then setting the speaker's own volume, which it changes at once.
@@ -2477,9 +2480,12 @@ fn run(
                     // The same music as the preview fading out: the two add up to it all along.
                     (fade_in, style) = (PREVIEW_FADE.as_millis() as u32, CrossfadeStyle::Linear);
                 }
+                let eff_cf = if crossfade > 0 { crossfade } else { SEAMLESS_SWITCH_MS };
+                let eff_style = if crossfade > 0 { style } else { CrossfadeStyle::Smooth };
                 for f in fading.iter_mut().filter(|f| f.waiting.is_some()) {
-                    fade_in = f.start(crossfade, style);
-                    log::debug!("audio: {style:?} crossfade into generation {generation} over {fade_in} ms, {lead:?} of silence skipped");
+                    style = eff_style;
+                    fade_in = f.start(eff_cf, eff_style);
+                    log::debug!("audio: {eff_style:?} crossfade into generation {generation} over {fade_in} ms, {lead:?} of silence skipped");
                 }
                 fade_out = Arc::new(AtomicU32::new(0));
                 norm = Arc::new(AtomicU32::new(gain.to_bits()));
@@ -2786,10 +2792,10 @@ fn run(
                     wake();
                 }
             }
-            // One crossfade at a time: skipping again mid-fade cuts over (below) instead
-            // of piling a third song on.
+            // Always keep the current song playing seamlessly while the next song buffers,
+            // even when the Crossfade slider is 0 s (glides over `SEAMLESS_SWITCH_MS`).
             Ok(AudioCmd::Handoff)
-                if status.crossfade_ms.load(Ordering::Relaxed) > 0
+                if !matches!(output.remote, Some(destination::Stream::Chromecast(_)))
                     && current != 0
                     && !player.is_paused()
                     && !player.empty()
@@ -2810,6 +2816,21 @@ fn run(
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
+            }
+            // Clicking a 3rd song while still waiting for song 2 to load: keep song 1 playing
+            // smoothly instead of cutting into silence!
+            Ok(AudioCmd::Handoff)
+                if !matches!(output.remote, Some(destination::Stream::Chromecast(_)))
+                    && current == 0
+                    && fading.iter().any(|f| !f.player.empty() && f.waiting.is_some()) =>
+            {
+                clear_queued(&mut queued, &mut prepare_sent, true);
+                for f in fading.iter_mut().filter(|f| f.waiting.is_some()) {
+                    if let Some((at, _)) = &mut f.waiting {
+                        *at = Instant::now();
+                    }
+                }
+                log::debug!("audio: switched again while loading, keeping previous song alive");
             }
             Ok(cmd @ (AudioCmd::Stop | AudioCmd::StopAt(_) | AudioCmd::Handoff)) => {
                 if !matches!(cmd, AudioCmd::Handoff) {
@@ -3174,8 +3195,12 @@ fn run(
         }
         if !fading.is_empty() {
             // The next song is taking too long: don't hold this one up any longer.
+            let timeout_cf = {
+                let cf = status.crossfade_ms.load(Ordering::Relaxed);
+                if cf > 0 { cf } else { SEAMLESS_SWITCH_MS }
+            };
             for f in fading.iter_mut().filter(|f| f.waiting.is_some_and(|(at, _)| at.elapsed() > HANDOFF_WAIT)) {
-                log::debug!("audio: next song not ready, fading out over {} ms", f.start(status.crossfade_ms.load(Ordering::Relaxed), CrossfadeStyle::Linear));
+                log::debug!("audio: next song not ready, fading out over {} ms", f.start(timeout_cf, CrossfadeStyle::Smooth));
             }
             fading.retain(|f| !f.player.empty());
             if fading.is_empty() {

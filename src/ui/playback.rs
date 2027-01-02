@@ -1124,10 +1124,11 @@ impl App {
             // Skipped before it took over: nothing else would end the preview if this one fails.
             self.audio.send(AudioCmd::EndPreview);
         }
+        // Always hand off seamlessly when switching songs so the current track keeps playing
+        // while the new one buffers, then crossfades gracefully into it.
         self.audio.send(match joining {
             Some(_) => AudioCmd::StopAt(from),
-            None if handoff || carry => AudioCmd::Handoff,
-            None => AudioCmd::Stop,
+            None => AudioCmd::Handoff,
         });
         self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
